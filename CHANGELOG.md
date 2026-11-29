@@ -2,9 +2,9 @@
 
 All notable changes to Shoebox are listed here. Versions follow [Semantic Versioning](https://semver.org/); pre-releases use Home Assistant's style (`1.0.0b1`, `1.0.0rc1`).
 
-## Unreleased
+## 0.4.0
 
-- Videos play in the panel: click one, or **Open** in its menu.
+- **Videos play in the panel**: click one, or **Open** in its menu. Any format your browser can play opens (MP4 and WebM everywhere, `.mov`, `.mkv` and others in some browsers); a video that does not play says so and can be downloaded.
 
 ## 0.3.0
 
