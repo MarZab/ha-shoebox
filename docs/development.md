@@ -56,7 +56,7 @@ After changing the panel, also walk these by hand (or with Playwright):
 - [ ] New folder, rename, move (with the folder search), delete with confirmation
 - [ ] Open a picture; previous and next
 - [ ] Edit: turn and crop with each aspect ratio; Cancel leaves the file as it was; Save writes both; Reset
-- [ ] Open a text file; download a file
+- [ ] Open a text file; play a video (an `.mp4`, and one the browser cannot play); download a file
 - [ ] Grid, list and auto views, remembered after a reload; search from a folder and from the top level, open a result
 - [ ] The menu (⋮) opens the integration's page in Settings
 - [ ] Keyboard only: Tab to a folder and open it, open a picture, crop with the arrow keys, Escape back

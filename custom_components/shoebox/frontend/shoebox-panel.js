@@ -1,5 +1,5 @@
 // The admin sidebar panel "Shoebox" of the shoebox component: files and folders in the chosen media
-// folders (thumbnails, upload by drop or picker, rename, move, delete, rotate, crop, text preview,
+// folders (thumbnails, upload by drop or picker, rename, move, delete, rotate, crop, text preview, video player,
 // download). Plain ES modules, no build step. Built from the HA frontend's own elements
 // (ha-top-app-bar-fixed, which brings the sidebar menu button, ha-card, ha-icon, ha-icon-button, ha-dropdown, ha-dialog, ha-button, ha-input,
 // ha-alert, ha-spinner) and HA theme variables only. Those elements are HA internals: check
@@ -23,7 +23,13 @@ const ASPECTS = [
 const DOWNLOAD_URL = "/api/shoebox/download";
 const TEXT_LIMIT = 256 * 1024;
 const MARKDOWN = /\.(md|markdown)$/i;
-const VIDEO = /\.(mp4|m4v|mov|webm|mkv)$/i;
+// video types by extension, for asking the browser whether it plays them
+const VIDEO_TYPES = {
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mkv: "video/x-matroska",
+  ogv: "video/ogg", "3gp": "video/3gpp", "3g2": "video/3gpp2", ts: "video/mp2t", m2ts: "video/mp2t", mts: "video/mp2t",
+  avi: "video/x-msvideo", wmv: "video/x-ms-wmv", mpg: "video/mpeg", mpeg: "video/mpeg", flv: "video/x-flv",
+};
+const VIDEO = new RegExp(`\\.(${Object.keys(VIDEO_TYPES).join("|")})$`, "i");
 const AUDIO = /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav)$/i;
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -40,6 +46,17 @@ const iconButton = (name, label, attrs = "") =>
   `<ha-icon-button label="${esc(label)}" ${attrs}>${icon(name)}</ha-icon-button>`;
 // other files open as text; one that is not text says so (checked here, on its first bytes)
 const previewable = (it) => it.type === "file" && !VIDEO.test(it.name) && !AUDIO.test(it.name);
+// A video opens when this browser says it may play its type ("maybe" is the usual answer, as the
+// codecs inside are unknown); a file it then cannot decode shows a message in the player.
+const canPlay = {};
+const playable = (it) => {
+  const ext = it.type === "file" && VIDEO.test(it.name) ? it.name.split(".").pop().toLowerCase() : "";
+  if (!ext) return false;
+  canPlay[ext] ??= document.createElement("video").canPlayType(VIDEO_TYPES[ext]) !== "";
+  return canPlay[ext];
+};
+// the player's signed URL is used for every Range request while it plays and seeks
+const VIDEO_SIGN_S = 4 * 3600;
 const sizeText = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} kB` : `${(n / 1048576).toFixed(1)} MB`);
 
 const STYLE = `
@@ -139,6 +156,7 @@ const STYLE = `
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: var(--ha-space-3, 12px) 0; align-items: center; }
   .chips .lbl { color: var(--secondary-text-color); font-size: var(--ha-font-size-s, 12px); margin-inline-end: 4px; }
   ha-input { display: block; }
+  video.player { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: var(--ha-border-radius-md, 8px); }
   pre.text { margin: 0; padding: var(--ha-space-3, 12px); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; overflow: auto;
     font-family: var(--ha-font-family-code, monospace); font-size: var(--ha-font-size-s, 12px); background: var(--secondary-background-color);
     border-radius: var(--ha-border-radius-sm, 4px); }
@@ -357,13 +375,21 @@ class ShoeboxPanel extends HTMLElement {
       const item = this._items[Number(tile.dataset.i)];
       if (item.type === "folder") this._navigate(item.path);
       else if (item.type === "image") this._openViewer(item);
+      else if (playable(item)) this._openVideo(item);
       else if (previewable(item)) this._openText(item);
     }
   }
 
+  _open(item) {
+    if (item.type === "folder") this._navigate(item.path);
+    else if (item.type === "image") this._openViewer(item);
+    else if (playable(item)) this._openVideo(item);
+    else this._openText(item);
+  }
+
   _menu(e, item) {
     const v = e.detail?.item?.value;
-    if (v === "open") item.type === "folder" ? this._navigate(item.path) : item.type === "image" ? this._openViewer(item) : this._openText(item);
+    if (v === "open") this._open(item);
     else if (v === "download") this._download(item);
     else if (v === "display") openDisplayPreview(this, item);
     else if (v === "rename") this._rename(item);
@@ -516,7 +542,7 @@ class ShoeboxPanel extends HTMLElement {
     const t = this.t;
     return `<ha-dropdown data-i="${i}" placement="bottom-end">
               ${iconButton("mdi:dots-vertical", t("menu"), 'slot="trigger"')}
-              ${it.type !== "file" || previewable(it) ? `<ha-dropdown-item value="open">${icon(it.type === "folder" ? "mdi:folder-open-outline" : it.type === "image" ? "mdi:image-outline" : "mdi:text-box-outline", "icon")}${esc(t("open"))}</ha-dropdown-item>` : ""}
+              ${it.type !== "file" || previewable(it) || playable(it) ? `<ha-dropdown-item value="open">${icon(it.type === "folder" ? "mdi:folder-open-outline" : it.type === "image" ? "mdi:image-outline" : playable(it) ? "mdi:play-circle-outline" : "mdi:text-box-outline", "icon")}${esc(t("open"))}</ha-dropdown-item>` : ""}
               ${it.type === "image" ? `<ha-dropdown-item value="display">${icon("mdi:monitor-eye", "icon")}${esc(t("display_try"))}</ha-dropdown-item>` : ""}
               ${it.type !== "folder" ? `<ha-dropdown-item value="download">${icon("mdi:download-outline", "icon")}${esc(t("download"))}</ha-dropdown-item>` : ""}
               <ha-dropdown-item value="rename">${icon("mdi:rename-outline", "icon")}${esc(t("rename"))}</ha-dropdown-item>
@@ -834,7 +860,7 @@ class ShoeboxPanel extends HTMLElement {
     load(item);
   }
 
-  // ------------------------------------------------------------------ text files and downloads
+  // ------------------------------------------------------------------ text files, videos and downloads
 
   async _openText(item) {
     const t = this.t;
@@ -860,6 +886,32 @@ class ShoeboxPanel extends HTMLElement {
         pre.textContent = text;
         body.append(pre);
       }
+    } catch (err) {
+      body.innerHTML = `<ha-alert alert-type="warning">${esc(err.message || err)}</ha-alert>`;
+    }
+  }
+
+  // A video plays from the download view (Range requests, so it seeks without loading everything).
+  // <video> cannot send the auth header, so the URL is signed; removing the dialog stops playback.
+  async _openVideo(item) {
+    const t = this.t;
+    const header = iconButton("mdi:download-outline", t("download"), 'slot="headerActionItems" data-v="download"');
+    const dlg = this._dialog({ title: item.name, width: "large", header, body: `<div id="body"><div class="center"><ha-spinner></ha-spinner></div></div>`, footer: false });
+    dlg.querySelector('[data-v="download"]').addEventListener("click", () => this._download(item));
+    const body = dlg.querySelector("#body");
+    const unplayable = () => { body.innerHTML = `<ha-alert alert-type="warning">${esc(t("video_unplayable"))}</ha-alert>`; };
+    try {
+      const url = `${DOWNLOAD_URL}?path=${encodeURIComponent(item.path)}`;
+      const signed = await this._hass.callWS({ type: "auth/sign_path", path: url, expires: VIDEO_SIGN_S });
+      const video = document.createElement("video");
+      video.className = "player";
+      video.controls = true;
+      video.autoplay = true;
+      video.playsInline = true;
+      video.preload = "metadata";
+      video.addEventListener("error", unplayable);
+      video.src = signed.path;
+      body.replaceChildren(video);
     } catch (err) {
       body.innerHTML = `<ha-alert alert-type="warning">${esc(err.message || err)}</ha-alert>`;
     }

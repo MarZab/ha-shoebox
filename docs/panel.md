@@ -19,7 +19,7 @@ The panel opens at the media folders Shoebox uses, named as in Home Assistant's 
 
 - **New folder** in the top bar creates a folder in the current one, inside a media folder.
 - Moving can go into another media folder, such as from My media to a network share.
-- The menu (⋮) of a file or folder opens it (pictures, text files and folders), downloads it (files), renames it, moves it into another folder, or deletes it. Deleting asks first; a folder is deleted with everything in it, and **this cannot be undone**. Include the media folder in your Home Assistant backups to be able to restore files.
+- The menu (⋮) of a file or folder opens it (pictures, videos, text files and folders), downloads it (files), renames it, moves it into another folder, or deletes it. Deleting asks first; a folder is deleted with everything in it, and **this cannot be undone**. Include the media folder in your Home Assistant backups to be able to restore files.
 
 ## Viewing and editing pictures
 
@@ -53,7 +53,9 @@ The menu (⋮) in the top bar has the same choices as Home Assistant's media bro
 - In a picture, the left and right arrow keys go to the previous and next picture.
 - In the editor, focus the picture: the arrow keys move the crop, **Shift** with the arrow keys makes it larger or smaller. **Escape** goes back to the picture without saving.
 
-## Text files and downloads
+## Videos, text files and downloads
+
+- Click a video to play it, in any format your browser can play: MP4 (H.264) and WebM play everywhere, `.mov`, `.mkv` and others only in some browsers. It plays as it loads, and you can skip ahead without waiting for the whole file. A video your browser cannot play has only **Download** in its menu; one that turns out not to play (an unusual codec inside) says so in the player.
 
 - Click a text file (notes, logs, `.csv`, `.json`, `.yaml`, subtitles, ...) to read it. Markdown files are shown formatted. Files are shown read-only; to edit them, use an editor such as the File editor app.
 - Files over 256 KB show their first 256 KB, with a note.
