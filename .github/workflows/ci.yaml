@@ -1,9 +1,12 @@
 name: ci
 
+# Lint, types and tests (mise run check), Home Assistant's hassfest and HACS validation.
+# Run it by hand (Actions, Run workflow) to check against new hassfest or HACS rules without a push.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,3 +19,16 @@ jobs:
       - uses: jdx/mise-action@v5
       - run: mise run setup -- --locked
       - run: mise run check
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration

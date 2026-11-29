@@ -27,7 +27,7 @@ Shoebox is released through HACS: a release is a Git tag and a GitHub release.
 
 3. GitHub Actions does the rest:
    - `release.yaml` checks that the tag matches `manifest.json` and creates the GitHub release: a full release for `vX.Y.Z`, a pre-release for `a`, `b` and `rc` tags. Its text is the version's section of `CHANGELOG.md` (HACS shows it when people update), followed by GitHub's generated list of changes.
-   - `validate.yaml` runs hassfest and HACS validation on every push and nightly.
+   - `ci.yaml` runs `mise run check`, hassfest and HACS validation on every push to main and every pull request; run it by hand (Actions, **Run workflow**) to check against new rules without a push.
 
 HACS offers pre-releases only to users who enable beta versions for the repository. A bad release is fixed with the next version; tags are never moved or deleted.
 
