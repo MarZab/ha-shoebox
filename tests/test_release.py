@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "tools/scripts"))
 
-from release import ReleaseError, check_tree, next_version, publish
+from release import ReleaseError, check_tree, next_version, publish, version_notes
 from release_notes import notes
 
 
@@ -38,6 +38,29 @@ def test_an_unreleased_version_can_be_released_as_it_is() -> None:
     assert next_version("0.1.0", "0.1.0", released=False) == "0.1.0"
     with pytest.raises(ReleaseError, match="not newer"):
         next_version("0.1.0", "0.1.0", released=True)
+
+
+@pytest.mark.parametrize(
+    ("version", "released", "expected"),
+    [
+        (None, True, "released: tag v0.4.0"),
+        (None, False, "release it with: mise run release -- 0.4.0"),
+        ("0.4.1", False, "0.4.0 has no tag and is skipped"),
+        ("0.4.0", False, ""),
+        ("0.4.1", True, ""),
+    ],
+)
+def test_version_notes_tell_an_untagged_version(
+    version: str | None, released: bool, expected: str
+) -> None:
+    text = "\n".join(version_notes("0.4.0", version, released=released, changelog="## 0.4.0\n"))
+    assert expected in text if expected else text == ""
+
+
+def test_version_notes_skip_a_version_whose_changes_moved_on() -> None:
+    changelog = "## Unreleased\n\n## 0.4.1\n\n## 0.3.0\n"
+    notes = version_notes("0.4.0", None, released=False, changelog=changelog)
+    assert notes[-1].endswith("skip it with mise run release -- 0.4.1")
 
 
 @pytest.mark.parametrize(

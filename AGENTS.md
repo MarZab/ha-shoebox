@@ -95,7 +95,7 @@ backlog task create "Title" -d "…" --ac "…" -l <label> -m <milestone>
 3. **The cache deletes only its own files.**
 4. **Admin-only stays admin-only**: actions, panel, WebSocket commands, render and upload views. The device and media source views serve only rotation pictures.
 5. **Modules without Home Assistant stay without it.**
-6. **Version**: `manifest.json` is the single source; release tags `vX.Y.Z` match it.
+6. **Version**: `manifest.json` is the single source; release tags `vX.Y.Z` match it. Never edit the version by hand: only `mise run release` changes it, with the tag in the same push.
 
 ## Ask the human before
 

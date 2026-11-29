@@ -7,6 +7,7 @@ Shoebox is released through HACS: a release is a Git tag and a GitHub release.
 - The version is in `custom_components/shoebox/manifest.json` and nowhere else.
 - [Semantic versioning](https://semver.org/). Pre-releases use Home Assistant's style: `1.3.0b1` for betas, `1.3.0rc1` for release candidates.
 - Order: `1.2.0 < 1.3.0b1 < 1.3.0b2 < 1.3.0rc1 < 1.3.0`.
+- Only `mise run release` changes the version. A version edited by hand and pushed has no tag, so the release workflow never runs and GitHub never releases it. `mise run release` without an argument says whether the current version has its tag; releasing past one that has none warns that it is skipped.
 
 ## Releasing
 

@@ -5,7 +5,8 @@ Usage: release.py [VERSION | patch | minor | major | beta | rc | final] [--dry-r
 Without an argument it shows the current version. Pre-releases use Home Assistant's style:
 1.2.0b1, 1.2.0rc1. A stable version starts a beta or release candidate of the next minor version.
 The current version itself can be released while it has no tag: the first release, or a version
-set by hand.
+set by hand. Only this script should change the version: a bump pushed without its tag is never
+released, so the version is shown with whether it has its tag.
 """
 
 from __future__ import annotations
@@ -69,6 +70,44 @@ def next_version(current: str, kind: str, *, released: bool = True) -> str:
     raise ReleaseError(f"{current} is a release candidate: continue with rc or final")
 
 
+def version_notes(
+    current: str, version: str | None, *, released: bool, changelog: str = ""
+) -> list[str]:
+    """What to say about `current` before releasing `version` (None: only showing the version).
+
+    A version set without this script (manifest.json edited and pushed) has no tag: GitHub never
+    released it, as the release workflow starts on the tag.
+    """
+    if released:
+        return [] if version else [f"Shoebox {current} (released: tag v{current})"]
+    if version is None:
+        state = f"Shoebox {current}: not released, there is no tag v{current}"
+        if has_section(changelog, current):
+            return [state, f"release it with: mise run release -- {current}"]
+        # its changes were moved on to a newer section: release that version instead
+        newer = [v for v in sections(changelog) if Version(v) > Version(current)]
+        hint = f"mise run release -- {newer[0]}" if newer else "a newer version"
+        return [state, f"CHANGELOG.md has no '## {current}' section: skip it with {hint}"]
+    if version != current:
+        return [f"warning: {current} has no tag and is skipped: it is never released"]
+    return []
+
+
+def sections(changelog: str) -> list[str]:
+    """The versions CHANGELOG.md has sections for, newest first as written."""
+    found = []
+    for heading in re.findall(r"^## (\S+)\s*$", changelog, re.M):
+        try:
+            found.append(str(Version(heading)))
+        except InvalidVersion:
+            continue  # such as "Unreleased"
+    return found
+
+
+def has_section(changelog: str, version: str) -> bool:
+    return bool(re.search(rf"^## {re.escape(version)}\s*$", changelog, re.M))
+
+
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -114,10 +153,11 @@ def main() -> int:
     parser.add_argument("--yes", action="store_true", help="do not ask before releasing")
     args = parser.parse_args()
     current = json.loads(MANIFEST.read_text())["version"]
-    if args.target is None:
-        print(f"Shoebox {current}")
-        return 0
     released = bool(git("tag", "--list", f"v{current}"))
+    if args.target is None:
+        changelog = Path("CHANGELOG.md").read_text()
+        print("\n".join(version_notes(current, None, released=released, changelog=changelog)))
+        return 0
     try:
         version = next_version(current, args.target, released=released)
     except ReleaseError as err:
@@ -131,7 +171,9 @@ def main() -> int:
     else:
         print(f"{current} -> {version}: manifest.json, commit 'Release {tag}', tag {tag}")
     print(f"push {branch} and {tag} to origin; GitHub publishes a {channel}")
-    if not re.search(rf"^## {re.escape(version)}\s*$", Path("CHANGELOG.md").read_text(), re.M):
+    for note in version_notes(current, version, released=released):
+        print(note)
+    if not has_section(Path("CHANGELOG.md").read_text(), version):
         print(f"warning: CHANGELOG.md has no '## {version}' section")
     if problems := check_tree(tag):
         print("\n".join(f"cannot release: {p}" for p in problems), file=sys.stderr)
