@@ -1,0 +1,6 @@
+# Added to tools/kit/compose.yaml by the dev tasks (paths relative to the repository root):
+# the sample media as the media folder local (My media).
+services:
+  homeassistant:
+    volumes:
+      - ./tools/media:/media

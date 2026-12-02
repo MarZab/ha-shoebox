@@ -334,6 +334,9 @@
     },
     "media_folder_unconfigured": {
       "message": "Mape z mediji \"{folder}\" ni več med mapami z mediji v Home Assistantu (media_dirs). Dodajte jo nazaj in ponovno zaženite ali v možnostih Shoeboxa izberite druge mape in ga ponovno naložite."
+    },
+    "frontend_missing": {
+      "message": "Plošča manjka ({module}): znova namestite integracijo."
     }
   }
 }

@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "tools/scripts"))
+sys.path.insert(0, str(Path(__file__).parents[1] / "tools/kit/scripts"))
 
 from release import ReleaseError, check_tree, next_version, publish, version_notes
 from release_notes import notes

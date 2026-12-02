@@ -1,13 +1,19 @@
+"""Fixtures of Shoebox; the template's are in tests/kit/plugin.py."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
 
+from homeassistant.core import HomeAssistant
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from .images import write_image
 
 type Tree = Callable[..., Path]
+
+pytest_plugins = ["tests.kit.plugin"]
 
 
 @pytest.fixture
@@ -34,3 +40,15 @@ def tree(media_root: Path) -> Tree:
         return media_root
 
     return make
+
+
+@pytest.fixture
+def config_entry(
+    config_entry: MockConfigEntry, hass: HomeAssistant, tmp_path: Path, media_root: Path
+) -> MockConfigEntry:
+    """The template kit's entry (tests/kit), with the folders Shoebox needs to set up."""
+    config = tmp_path / "config"
+    config.mkdir(exist_ok=True)
+    hass.config.config_dir = str(config)
+    hass.config.media_dirs = {"local": str(media_root)}
+    return config_entry

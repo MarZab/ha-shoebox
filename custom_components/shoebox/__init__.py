@@ -11,14 +11,34 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 
-from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION, SUBENTRY_ROTATION
-from .panel import async_register_panel, async_remove_panel, async_serve_frontend
+from ._kit.panel import Panel, async_register_panel, async_remove_panel, async_serve_frontend
+from .const import (
+    DOMAIN,
+    PANEL_ELEMENT,
+    PANEL_ICON,
+    PANEL_URL_PATH,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+    SUBENTRY_ROTATION,
+    TITLE,
+)
 from .runtime import Shoebox, chosen_folders, variant_cache
 from .services import async_setup_services
 from .views import DeviceImageView, DownloadView, MediaView, RenderView, UploadView
 from .websocket import async_setup_websocket
 
 DATA_FRONTEND_VERSION: HassKey[str] = HassKey(f"{DOMAIN}_frontend_version")
+# The sidebar panel, shown while Show in sidebar is on. It stays registered across a reload of the
+# entry (options and rotations reload it); it goes when Show in sidebar is turned off, the entry
+# is disabled, or Shoebox is removed.
+PANEL = Panel(
+    domain=DOMAIN,
+    element=PANEL_ELEMENT,
+    title=TITLE,
+    icon=PANEL_ICON,
+    url_path=PANEL_URL_PATH,
+    require_admin=True,
+)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.BUTTON, Platform.IMAGE]
@@ -34,7 +54,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(DeviceImageView())
     hass.http.register_view(MediaView())
     hass.http.register_view(DownloadView())
-    hass.data[DATA_FRONTEND_VERSION] = await async_serve_frontend(hass)
+    hass.data[DATA_FRONTEND_VERSION] = await async_serve_frontend(hass, PANEL)
     return True
 
 
@@ -64,25 +84,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> b
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if shoebox.show_in_sidebar:
-        await async_register_panel(hass, hass.data[DATA_FRONTEND_VERSION])
+        await async_register_panel(hass, PANEL, hass.data[DATA_FRONTEND_VERSION])
     else:
-        async_remove_panel(hass)
+        async_remove_panel(hass, PANEL)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     await entry.runtime_data.rotations.async_close()
-    # A reload keeps the panel (see panel.py); disabling the entry takes it away. Home Assistant
-    # sets disabled_by before it unloads the entry.
+    # A reload keeps the panel (see PANEL); disabling the entry takes it away. Home Assistant sets
+    # disabled_by before it unloads the entry.
     if entry.disabled_by:
-        async_remove_panel(hass)
+        async_remove_panel(hass, PANEL)
     return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> None:
     """Removing the integration removes its panel, rotation state and cache; media files stay."""
-    async_remove_panel(hass)
+    async_remove_panel(hass, PANEL)
     await Store[dict[str, object]](hass, STORAGE_VERSION, STORAGE_KEY).async_remove()
     await hass.async_add_executor_job(variant_cache(hass, entry.options).clear)
 

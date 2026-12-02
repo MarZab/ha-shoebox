@@ -1,32 +1,57 @@
-# Developer tooling for the Shoebox Home Assistant integration.
+# Developer tooling for the Shoebox Media Manager Home Assistant integration (from ha-component-kit).
 # The integration in custom_components/shoebox ships through HACS; nothing here is published.
+# Runtime requirements go in manifest.json; add them here too, in [dependency-groups] test.
 
 [project]
 name = "shoebox"
 version = "0.0.0"
-description = "Shoebox: media manager and picture organizer for Home Assistant"
+description = "Media manager and picture organizer for Home Assistant"
 requires-python = ">=3.14.2,<3.15"
 dependencies = []
+
+# `mise run setup` installs only dev (small). The test group (Home Assistant, ~750 MB) is installed
+# by the first `mise run test`, `type` or `check`. Playwright is never installed here: dev:panel
+# runs it in a throwaway environment.
+[dependency-groups]
+dev = [
+  "ruff>=0.14",
+  "packaging",  # release.py
+]
+test = [
+  # Home Assistant's own test package: it pins homeassistant (and pytest) to the version the
+  # tests run on; the dev HA runs the same.
+  "pytest-homeassistant==2026.12.0",
+  "pytest-cov",  # mise run check's coverage
+  "pytest-timeout",  # a hung test fails instead of blocking CI
+  "pillow-heif==1.8.1",  # manifest.json requirement
+  # What the frontend integration of that Home Assistant requires; panel tests load it.
+  "home-assistant-frontend==20261125.4",
+  # Type checks need Home Assistant installed.
+  "mypy>=1.18",
+]
 
 [tool.uv]
 package = false
 
-[dependency-groups]
-dev = [
-  # Pins homeassistant (and pytest) to the versions the tests run on.
-  "pytest-homeassistant-custom-component==0.13.375",
-  "pillow-heif==1.8.1",
-  # What the frontend integration of that Home Assistant requires; the panel tests load it.
-  "home-assistant-frontend==20260930.5",
-  "mypy>=1.18",
-  "ruff>=0.14",
-]
+# Release extras (tools/kit/scripts/release_assets.py), when the component has them:
+default-groups = ["dev"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# asyncio's debug mode: slow callbacks and blocking calls in the event loop are reported, and
+# coroutines never awaited.
+asyncio_debug = true
+# Let Home Assistant install its httpx alias before respx is imported (pytest-homeassistant).
+addopts = "-p no:respx"
 testpaths = ["tests"]
 pythonpath = ["."]
+timeout = 30
+# Home Assistant's own dependencies' deprecations, filtered as Home Assistant core does
+filterwarnings = [
+  "ignore:Inheritance class HomeAssistantApplication from web.Application is discouraged:DeprecationWarning",
+  "ignore:'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16:DeprecationWarning:(backoff._decorator|backoff._async)",
+]
 
 [tool.coverage.run]
 source = ["custom_components/shoebox"]
@@ -46,3 +71,10 @@ namespace_packages = true
 # Home Assistant re-exports names from its packages without listing them in __all__.
 module = ["homeassistant.*"]
 implicit_reexport = true
+
+# [tool.kit.release]
+# build = "release:assets"   # its task that builds the extra files, run by the release workflow
+# assets = ["dist/*.zip"]    # attached to the GitHub release next to <domain>.zip
+# stamp = [                  # `mise run release` writes the version into these, same commit
+#   { path = "worker/src/version.ts", pattern = 'VERSION = "([^"]*)"' },
+# ]

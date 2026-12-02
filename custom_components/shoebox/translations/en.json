@@ -334,6 +334,9 @@
     },
     "media_folder_unconfigured": {
       "message": "The media folder \"{folder}\" is no longer in Home Assistant's media folders (media_dirs). Add it back and restart, or choose other folders in Shoebox's options and reload Shoebox."
+    },
+    "frontend_missing": {
+      "message": "The panel is missing ({module}): reinstall the integration."
     }
   }
 }

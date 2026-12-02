@@ -21,7 +21,6 @@ CACHE_FOLDER: Final = ".cache/" + DOMAIN
 
 PANEL_URL_PATH: Final = "shoebox"
 PANEL_ELEMENT: Final = "shoebox-panel"
-STATIC_URL: Final = "/shoebox_static"
 RENDER_URL: Final = "/api/shoebox/render"
 UPLOAD_URL: Final = "/api/shoebox/upload"
 DOWNLOAD_URL: Final = "/api/shoebox/download"

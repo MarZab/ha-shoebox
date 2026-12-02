@@ -1,0 +1,8 @@
+# The dev Home Assistant's first configuration.yaml: My media, and a country so Settings shows
+# no "country not configured" repair (it would badge every screenshot).
+default_config:
+
+homeassistant:
+  country: US
+  media_dirs:
+    local: /media

@@ -16,21 +16,13 @@ The shipped product is `custom_components/shoebox/`. Everything else is develope
 | [docs/security.md](docs/security.md) | Path confinement, who may do what |
 | [docs/release.md](docs/release.md) | Versions and releases |
 | [docs/README.md](docs/README.md) | User documentation index |
+| [tools/kit/AGENTS.md](tools/kit/AGENTS.md) | ha-component-kit's tooling, shared code and its files |
 
-## Commands
+## Tooling
 
-```bash
-mise run setup        # dev dependencies
-mise run check        # lint, types, tests: what CI runs
-mise run test         # pytest (extra args after --)
-mise run format       # ruff fix + format
-mise run hassfest     # Home Assistant's manifest, translation and service checks
-mise run dev:up       # Home Assistant in Docker at http://localhost:8123
-mise run dev:restart  # pick up integration edits
-mise run dev:token    # access token for scripted checks (onboards as dev/dev)
-mise run dev:panel    # the panel in a headless browser, with screenshots
-mise run release      # the version; see docs/release.md
-```
+The tasks, the shared code, the dev Home Assistant and which files belong to ha-component-kit are in [tools/kit/AGENTS.md](tools/kit/AGENTS.md), the kit's instructions; this file wins where they disagree. Shoebox's own: `mise run sandbox` (`tools/tasks/`), the sample media (`tools/dev_env.py`), and the release process in [docs/release.md](docs/release.md).
+
+The panel is plain ES modules in `frontend/public/` (copied as they are by `mise run frontend:build`), not yet on the kit's Lit `KitPanel`.
 
 ## Home Assistant conventions
 
@@ -44,7 +36,7 @@ Follow what core integrations do. When unsure, look at a current core integratio
 - **Entities**: `has_entity_name`, a device per rotation (`DeviceEntryType.SERVICE`), unique ids from the subentry id, translation keys.
 - **I/O**: nothing blocking in the event loop; file and picture work runs in the executor through `Shoebox.run`.
 - **HTTP views**: `requires_auth = True`; admin-only views use `require_admin`. Picture URLs for `<img>` are signed with `async_sign_path`.
-- **Frontend**: `panel_custom` and static paths; Home Assistant's `ha-*` elements and theme variables; every visible text through `frontend/i18n.js` in English and Slovenian.
+- **Frontend**: `panel_custom` and static paths; Home Assistant's `ha-*` elements and theme variables; every visible text through `frontend/public/i18n.js` in English and Slovenian. The panel is plain ES modules in `frontend/public/`; `mise run frontend:build` copies them into `custom_components/shoebox/frontend/` (not in Git).
 - **Logging**: `_LOGGER = logging.getLogger(__name__)`, no f-strings in log calls; INFO only for user actions such as uploads.
 
 ## Python

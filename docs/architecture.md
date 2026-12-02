@@ -18,10 +18,10 @@
 | `entity.py`, `image.py`, `button.py` | Rotation devices, image entities, Next buttons | yes |
 | `views.py` | HTTP: panel pictures, uploads, downloads, device pictures, media source pictures | yes |
 | `websocket.py` | The panel's commands | yes |
-| `panel.py` | Serving and registering the sidebar panel | yes |
+| `_kit/` | From ha-component-kit: serving and registering the sidebar panel (`panel.py`), WebSocket command helpers | yes |
 | `media_source.py` | Rotations in the media browser | yes |
 | `diagnostics.py` | Diagnostics | yes |
-| `frontend/` | The panel: plain ES modules, no build step | |
+| `frontend/` | The panel, built from `frontend/public/` in the repository (plain ES modules; `mise run frontend:build` copies them) | |
 
 The modules that do not import Home Assistant hold the file and picture logic. They are tested directly and fast, and stay that way.
 
@@ -85,4 +85,4 @@ The cache key is a SHA-256 of a version number, the file's real path, size and m
 
 **Deletes are final, as in Home Assistant.** Home Assistant's media browser deletes a file at once, after a confirmation, and has no trash; backups that include the media folder are how files come back. Shoebox does the same: the panel asks first, and the delete action says it cannot be undone. Unlike Home Assistant, Shoebox also deletes folders, with everything in them, since it creates them too.
 
-**Home Assistant 2026.10 or newer.** Setup and unload return a bool, which 2026.10 requires and later versions accept from custom integrations.
+**Home Assistant 2026.12 or newer** (the version the tests run on). Setup and unload return a bool, which 2026.10 requires and later versions accept from custom integrations.
