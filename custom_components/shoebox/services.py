@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
-from typing import Any, Final
+from typing import Final
 
 from homeassistant.core import (
     HomeAssistant,
@@ -14,10 +13,10 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.service import async_register_admin_service
 import probatio as vol
 
 from . import imaging, media
+from ._kit.services import Service, async_register, service
 from .const import DOMAIN
 from .runtime import Shoebox, loaded_shoebox
 
@@ -131,20 +130,19 @@ async def _crop(call: ServiceCall) -> ServiceResponse:
     return {"path": rel, "crop": list(stored) if stored else None}
 
 
-type _Handler = Callable[[ServiceCall], Coroutine[Any, Any, ServiceResponse]]
-
-SERVICES: Final[dict[str, tuple[_Handler, Any, SupportsResponse]]] = {
-    "list": (_list, LIST_SCHEMA, SupportsResponse.ONLY),
-    "create_folder": (_create_folder, PATH_SCHEMA, SupportsResponse.OPTIONAL),
-    "move": (_move, MOVE_SCHEMA, SupportsResponse.OPTIONAL),
-    "rename": (_rename, RENAME_SCHEMA, SupportsResponse.OPTIONAL),
-    "delete": (_delete, PATH_SCHEMA, SupportsResponse.OPTIONAL),
-    "rotate": (_rotate, ROTATE_SCHEMA, SupportsResponse.OPTIONAL),
-    "crop": (_crop, CROP_SCHEMA, SupportsResponse.OPTIONAL),
-}
+SERVICES: Final[tuple[Service, ...]] = (
+    service("list", LIST_SCHEMA, response=SupportsResponse.ONLY, admin=True)(_list),
+    service("create_folder", PATH_SCHEMA, response=SupportsResponse.OPTIONAL, admin=True)(
+        _create_folder
+    ),
+    service("move", MOVE_SCHEMA, response=SupportsResponse.OPTIONAL, admin=True)(_move),
+    service("rename", RENAME_SCHEMA, response=SupportsResponse.OPTIONAL, admin=True)(_rename),
+    service("delete", PATH_SCHEMA, response=SupportsResponse.OPTIONAL, admin=True)(_delete),
+    service("rotate", ROTATE_SCHEMA, response=SupportsResponse.OPTIONAL, admin=True)(_rotate),
+    service("crop", CROP_SCHEMA, response=SupportsResponse.OPTIONAL, admin=True)(_crop),
+)
 
 
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
-    for name, (handler, schema, response) in SERVICES.items():
-        async_register_admin_service(hass, DOMAIN, name, handler, schema, response)
+    async_register(hass, DOMAIN, *SERVICES)

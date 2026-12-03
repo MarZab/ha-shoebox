@@ -1,4 +1,4 @@
-"""WebSocket commands of the panel. All are admin-only.
+"""WebSocket commands of the panel. All are admin-only; errors reach the panel translated.
 
 Pictures for the panel's images come back as URLs to the render view, signed for the user's
 connection, because an <img> cannot send the Authorization header.
@@ -7,7 +7,6 @@ connection, because an <img> cannot send the Authorization header.
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from functools import partial
 import time
@@ -21,6 +20,7 @@ import probatio as vol
 from yarl import URL
 
 from . import imaging, media
+from ._kit.websocket import async_register, command
 from .const import PANEL_URL_LIFETIME_S, RENDER_URL
 from .runtime import Shoebox, loaded_shoebox
 from .services import FRACTION
@@ -32,7 +32,6 @@ SEARCH_LIMIT: Final = 100  # as in Home Assistant's media search
 
 
 type _Message = dict[str, Any]
-type _Handler = Callable[[HomeAssistant, websocket_api.ActiveConnection, _Message], Awaitable[None]]
 
 
 # Signed thumbnail URLs per user, reused for half their lifetime: a new signature is a new URL,
@@ -77,18 +76,6 @@ def picture_url(
     return signed[(user, url)][0]
 
 
-def _command(schema: dict[Any, Any]) -> Callable[[_Handler], websocket_api.WebSocketCommandHandler]:
-    """An admin-only command. Errors go through core's handling, which sends the translated
-    message with its translation key and placeholders."""
-
-    def wrap(func: _Handler) -> websocket_api.WebSocketCommandHandler:
-        return websocket_api.websocket_command(schema)(
-            websocket_api.require_admin(websocket_api.async_response(func))
-        )
-
-    return wrap
-
-
 def _item(hass: HomeAssistant, entry: media.Entry) -> dict[str, Any]:
     item: dict[str, Any] = dict(entry.as_dict()) | {"name": entry.name}
     if entry.type == "image":
@@ -96,12 +83,13 @@ def _item(hass: HomeAssistant, entry: media.Entry) -> dict[str, Any]:
     return item
 
 
-@_command(
+@command(
     {
         vol.Required("type"): "shoebox/search",
         vol.Optional("path", default=""): str,
         vol.Required("query"): vol.All(str, vol.Length(min=1, max=200)),
-    }
+    },
+    admin=True,
 )
 async def ws_search(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
@@ -114,7 +102,9 @@ async def ws_search(
     connection.send_result(msg["id"], {"items": items, "more": more, "titles": box.library.titles})
 
 
-@_command({vol.Required("type"): "shoebox/browse", vol.Optional("path", default=""): str})
+@command(
+    {vol.Required("type"): "shoebox/browse", vol.Optional("path", default=""): str}, admin=True
+)
 async def ws_browse(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
 ) -> None:
@@ -128,7 +118,7 @@ async def ws_browse(
     connection.send_result(msg["id"], {"path": rel, "items": items, "titles": titles})
 
 
-@_command({vol.Required("type"): "shoebox/folders"})
+@command({vol.Required("type"): "shoebox/folders"}, admin=True)
 async def ws_folders(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
 ) -> None:
@@ -149,14 +139,14 @@ async def _info(hass: HomeAssistant, box: Shoebox, path: str) -> dict[str, Any]:
     }
 
 
-@_command({vol.Required("type"): "shoebox/info", vol.Required("path"): str})
+@command({vol.Required("type"): "shoebox/info", vol.Required("path"): str}, admin=True)
 async def ws_info(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
 ) -> None:
     connection.send_result(msg["id"], await _info(hass, loaded_shoebox(hass), msg["path"]))
 
 
-@_command(
+@command(
     {
         vol.Required("type"): "shoebox/edit",
         vol.Required("path"): str,
@@ -165,7 +155,8 @@ async def ws_info(
         ),
         vol.Optional("orientation"): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
         vol.Required("crop"): vol.Any(None, vol.All([FRACTION], vol.Length(min=4, max=4))),
-    }
+    },
+    admin=True,
 )
 async def ws_edit(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
@@ -183,5 +174,4 @@ async def ws_edit(
 
 @callback
 def async_setup_websocket(hass: HomeAssistant) -> None:
-    for command in (ws_browse, ws_search, ws_folders, ws_info, ws_edit):
-        websocket_api.async_register_command(hass, command)
+    async_register(hass, ws_browse, ws_search, ws_folders, ws_info, ws_edit)

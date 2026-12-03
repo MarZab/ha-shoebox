@@ -25,7 +25,8 @@ def load(name: str) -> Any:
 def test_every_action_is_described_translated_and_has_an_icon() -> None:
     described = load("services.yaml")
     translated = load("translations/en.json")["services"]
-    assert set(SERVICES) == set(described) == set(translated) == set(load("icons.json")["services"])
+    names = {s.name for s in SERVICES}
+    assert names == set(described) == set(translated) == set(load("icons.json")["services"])
     for name, spec in described.items():
         assert set(spec["fields"]) == set(translated[name]["fields"]), name
 
