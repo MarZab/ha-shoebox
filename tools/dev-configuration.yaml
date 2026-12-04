@@ -1,7 +1,7 @@
 # The dev Home Assistant's first configuration.yaml: My media, and a country so Settings shows
-# no "country not configured" repair (it would badge every screenshot).
-default_config:
-
+# no "country not configured" repair (it would badge every screenshot). No default_config:
+# Home Assistant loads its UI and Settings anyway, and the manifest's dependencies (media_source)
+# load themselves.
 homeassistant:
   country: US
   media_dirs:
