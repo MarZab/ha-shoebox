@@ -2,6 +2,12 @@
 
 All notable changes to Shoebox are listed here. Versions follow [Semantic Versioning](https://semver.org/); pre-releases use Home Assistant's style (`1.0.0b1`, `1.0.0rc1`).
 
+## 0.5.0
+
+- **Requires Home Assistant 2026.12 or newer.**
+- HACS installs Shoebox from the release's `shoebox.zip`, which carries the built panel.
+- If the panel's files are missing, Shoebox says so and asks to reinstall it, instead of showing an empty panel.
+
 ## 0.4.0
 
 - **Videos play in the panel**: click one, or **Open** in its menu. Any format your browser can play opens (MP4 and WebM everywhere, `.mov`, `.mkv` and others in some browsers); a video that does not play says so and can be downloaded.
