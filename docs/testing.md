@@ -15,7 +15,7 @@ mise run check                # with lint, types and coverage
 | `tests/test_docs.py` | Every relative link and heading anchor in the docs resolves |
 | `tests/test_release.py` | Release version arithmetic and checks |
 | `tests/ha/` | The integration in Home Assistant, with `pytest-homeassistant-custom-component` |
-| `tests/kit/`, `frontend/test/kit/` | ha-component-kit's files (its shared code, unchanged from the kit: `test_kit.py` fails when a template file was edited here) |
+| `tests/kit/`, `frontend/test/kit/` | ha-integration-kit's files (its shared code, unchanged from the kit: `test_kit.py` fails when a template file was edited here) |
 
 `tests/ha/` covers setup and removal, the config, options and rotation flows, several media folders (in `test_library.py` and `test_rotations.py`), every action, the entities, the views, the WebSocket commands, the media source and diagnostics.
 

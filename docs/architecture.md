@@ -18,7 +18,7 @@
 | `entity.py`, `image.py`, `button.py` | Rotation devices, image entities, Next buttons | yes |
 | `views.py` | HTTP: panel pictures, uploads, downloads, device pictures, media source pictures | yes |
 | `websocket.py` | The panel's commands | yes |
-| `_kit/` | From ha-component-kit: serving and registering the sidebar panel (`panel.py`), WebSocket command helpers | yes |
+| `_kit/` | From ha-integration-kit: serving and registering the sidebar panel (`panel.py`), WebSocket command helpers | yes |
 | `media_source.py` | Rotations in the media browser | yes |
 | `diagnostics.py` | Diagnostics | yes |
 | `frontend/` | The panel, built from `frontend/public/` in the repository (plain ES modules; `mise run frontend:build` copies them) | |

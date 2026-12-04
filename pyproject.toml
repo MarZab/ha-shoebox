@@ -1,4 +1,4 @@
-# Developer tooling for the Shoebox Media Manager Home Assistant integration (from ha-component-kit).
+# Developer tooling for the Shoebox Media Manager Home Assistant integration (from ha-integration-kit).
 # The integration in custom_components/shoebox ships through HACS; nothing here is published.
 # Runtime requirements go in manifest.json; add them here too, in [dependency-groups] test.
 

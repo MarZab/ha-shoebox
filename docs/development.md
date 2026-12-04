@@ -2,7 +2,7 @@
 
 The integration is `custom_components/shoebox/`; everything else is tooling for building, testing and releasing it.
 
-The tooling comes from [ha-component-kit](https://github.com/MarZab/ha-component-kit) (`.copier-answers.yml`): `tools/kit/`, `custom_components/shoebox/_kit/`, `tests/kit/`, `frontend/src/kit/`, `frontend/test/kit/` and the CI workflows are the kit's and are not edited here (`tests/kit/test_kit.py` fails when one is, or when a file is added to them); `mise run kit:status` shows the kit version, `mise run kit:update` pulls its changes. Shoebox's own tooling is in the rest of `tools/`.
+The tooling comes from [ha-integration-kit](https://github.com/MarZab/ha-integration-kit) (`.copier-answers.yml`): `tools/kit/`, `custom_components/shoebox/_kit/`, `tests/kit/`, `frontend/src/kit/`, `frontend/test/kit/` and the CI workflows are the kit's and are not edited here (`tests/kit/test_kit.py` fails when one is, or when a file is added to them); `mise run kit:status` shows the kit version, `mise run kit:update` pulls its changes. Shoebox's own tooling is in the rest of `tools/`.
 
 ## Setup
 

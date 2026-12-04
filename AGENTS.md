@@ -16,11 +16,11 @@ The shipped product is `custom_components/shoebox/`. Everything else is develope
 | [docs/security.md](docs/security.md) | Path confinement, who may do what |
 | [docs/release.md](docs/release.md) | Versions and releases |
 | [docs/README.md](docs/README.md) | User documentation index |
-| [tools/kit/AGENTS.md](tools/kit/AGENTS.md) | ha-component-kit's tooling, shared code and its files |
+| [tools/kit/AGENTS.md](tools/kit/AGENTS.md) | ha-integration-kit's tooling, shared code and its files |
 
 ## Tooling
 
-The tasks, the shared code, the dev Home Assistant and which files belong to ha-component-kit are in [tools/kit/AGENTS.md](tools/kit/AGENTS.md), the kit's instructions; this file wins where they disagree. Shoebox's own: `mise run sandbox` (`tools/tasks/`), the sample media (`tools/dev_env.py`), and the release process in [docs/release.md](docs/release.md).
+The tasks, the shared code, the dev Home Assistant and which files belong to ha-integration-kit are in [tools/kit/AGENTS.md](tools/kit/AGENTS.md), the kit's instructions; this file wins where they disagree. Shoebox's own: `mise run sandbox` (`tools/tasks/`), the sample media (`tools/dev_env.py`), and the release process in [docs/release.md](docs/release.md).
 
 The panel is plain ES modules in `frontend/public/` (copied as they are by `mise run frontend:build`), not yet on the kit's Lit `KitPanel`.
 
