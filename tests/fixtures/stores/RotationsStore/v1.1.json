@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "minor_version": 1,
+  "key": "shoebox.rotations",
+  "data": {
+    "rotations": {
+      "01JQ7Z3K8M4N5P6R7S8T9V0W1X": {
+        "file": "local/Holidays/2024/beach-03.jpg",
+        "position": 3,
+        "count": 12,
+        "updated": "2026-11-30T07:15:00.123456+00:00",
+        "shown": []
+      },
+      "01JQ7Z4A2B3C4D5E6F7G8H9J0K": {
+        "file": "local/Garden/tulips.jpg",
+        "position": 2,
+        "count": 5,
+        "updated": "2026-12-01T18:40:12.654321+00:00",
+        "shown": ["local/Garden/roses.jpg", "local/Garden/tulips.jpg"]
+      }
+    }
+  }
+}

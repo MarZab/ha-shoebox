@@ -38,7 +38,6 @@ CONF_ORDER: Final = "order"
 ORDER_PATH: Final = "path"
 ORDER_SHUFFLE: Final = "shuffle"
 STORAGE_KEY: Final = DOMAIN + ".rotations"
-STORAGE_VERSION: Final = 1
 # Dispatcher signal sent when a rotation changes; format with the subentry id
 SIGNAL_ROTATION: Final = DOMAIN + "_rotation_{}"
 # The image entities serve the current picture fitted inside this box

@@ -258,3 +258,34 @@ async def test_state_stored_by_an_older_version_still_loads(
     assert await hass.config_entries.async_setup(entry.entry_id)
     state = await entry.runtime_data.rotations.async_advance(rid, ["local/evening/*"])
     assert state.file == "local/evening/b.jpg"  # went on from where it was
+
+
+async def test_a_saved_file_is_saved_back_unchanged(
+    hass: HomeAssistant, tree: Tree, hass_storage: dict[str, Any]
+) -> None:
+    """Version 1.1 as every release so far wrote it: loaded and written back as it was, with a
+    key a newer release may add kept, at the top and inside a rotation's state."""
+    tree("evening/a.jpg")
+    entry = MockConfigEntry(domain=DOMAIN, data={}, subentries_data=[rotation()])
+    rid = next(iter(entry.subentries))
+    state = {
+        "file": "local/evening/a.jpg",
+        "position": 1,
+        "count": 1,
+        "updated": "2026-12-01T18:40:12.654321+00:00",
+        "shown": [],
+        "from_a_newer_release": {"y": 2},
+    }
+    saved = {
+        "version": 1,
+        "minor_version": 1,
+        "key": "shoebox.rotations",
+        "data": {"rotations": {rid: state}, "from_a_newer_release": {"x": 1}},
+    }
+    hass_storage["shoebox.rotations"] = saved
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.runtime_data.rotations.state(rid).position == 1
+    assert await hass.config_entries.async_unload(entry.entry_id)  # writes the state
+    assert hass_storage["shoebox.rotations"] is not saved  # written again
+    assert hass_storage["shoebox.rotations"] == saved

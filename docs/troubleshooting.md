@@ -55,6 +55,6 @@ logger:
     custom_components.shoebox: debug
 ```
 
-**Settings → Devices & services → Shoebox Media Manager → ⋮ → Download diagnostics** gives the options, the cache's size and each rotation's patterns and position. It contains no file names; attach it to an issue.
+**Settings → Devices & services → Shoebox Media Manager → ⋮ → Download diagnostics** gives the options, the cache's size and each rotation's order, position and how many patterns and pictures it has. It contains no folder or file names and no patterns; attach it to an issue.
 
 Report problems at [github.com/MarZab/ha-shoebox/issues](https://github.com/MarZab/ha-shoebox/issues).

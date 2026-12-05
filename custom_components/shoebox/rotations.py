@@ -13,14 +13,21 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import media
-from .const import ORDER_PATH, ORDER_SHUFFLE, SIGNAL_ROTATION, STORAGE_KEY, STORAGE_VERSION
+from ._kit.store import VersionedStore, keep_unknown
+from .const import ORDER_PATH, ORDER_SHUFFLE, SIGNAL_ROTATION, STORAGE_KEY
 from .library import Library
 
 type Runner = Callable[..., Awaitable[Any]]
+
+
+class RotationsStore(VersionedStore[dict[str, Any]]):
+    """.storage/shoebox.rotations: {"rotations": {subentry id: RotationState as a dict}}."""
+
+    VERSION = 1
+    MINOR_VERSION = 1
 
 
 @dataclass
@@ -37,14 +44,17 @@ class Rotations:
         self.hass = hass
         self.library = library
         self._run = run
-        self._store = Store[dict[str, Any]](hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store = RotationsStore(hass, STORAGE_KEY)
+        self._stored: dict[str, Any] = {}  # as loaded: keys a newer release added are saved back,
+        # at the top and in each rotation's state
         self._states: dict[str, RotationState] = {}
         self._lock = asyncio.Lock()
         self._closed = False
 
     async def async_load(self, ids: Iterable[str]) -> None:
         """Load the state of these rotations; state of rotations that are gone is dropped."""
-        stored = (await self._store.async_load() or {}).get("rotations", {})
+        self._stored = await self._store.async_load() or {}
+        stored = self._stored.get("rotations", {})
         known = set(ids)
         fields = {f.name for f in dataclass_fields(RotationState)}
         self._states = {
@@ -59,7 +69,11 @@ class Rotations:
         await self._store.async_save(self._data())
 
     def _data(self) -> dict[str, Any]:
-        return {"rotations": {i: asdict(s) for i, s in self._states.items()}}
+        # The kit's keep_unknown keeps only top-level keys: each rotation keeps its own too, the
+        # fields a newer release added to its state (rotations that are gone stay gone).
+        loaded = self._stored.get("rotations", {})
+        rotations = {i: keep_unknown(loaded.get(i), asdict(s)) for i, s in self._states.items()}
+        return keep_unknown(self._stored, {"rotations": rotations})
 
     def state(self, rotation_id: str) -> RotationState:
         return self._states.get(rotation_id) or RotationState()

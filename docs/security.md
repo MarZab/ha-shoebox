@@ -77,4 +77,4 @@ The cache folder holds only files Shoebox made. Eviction and clearing remove onl
 
 ## Logs and diagnostics
 
-Logs name the user and path of uploads at INFO. Diagnostics contain no file names.
+Logs name the user and path of uploads at INFO. Diagnostics contain no folder or file names and no rotation patterns: they count them.
