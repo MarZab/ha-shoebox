@@ -2,7 +2,7 @@
 
 All notable changes to Shoebox are listed here. Versions follow [Semantic Versioning](https://semver.org/); pre-releases use Home Assistant's style (`1.0.0b1`, `1.0.0rc1`).
 
-## Unreleased
+## 0.6.0
 
 - **Who may view and edit**: share folders with people. Each person may *view* or *edit* any folder and everything in it, or every media folder, set in the panel with the people icon. Lists, search, pictures, downloads, uploads and every action follow it; the panel shows only what they may see, and is in every user's sidebar once a folder is shared with someone who is not an admin (only admins have it until then, as before). After the update admins (every admin user) and automations may change everything, as before, and nobody else sees anything until you share. Someone with a folder further down sees only the way to it.
 - A user without the right gets *403 Forbidden* from Shoebox's picture, upload and download addresses instead of *401*, which Home Assistant counted as a failed login (a "Login attempt failed" notification and a step towards an IP ban).
