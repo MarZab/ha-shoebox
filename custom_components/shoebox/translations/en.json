@@ -70,7 +70,7 @@
           "folders": "The media folders Shoebox works on. \"local\" is My media; more come from media_dirs in configuration.yaml. Paths in Shoebox start with the folder's name, such as local/Family/beach.jpg.",
           "cache_size": "When the cache grows past this, the pictures used least recently are removed. 0 turns the cache off: pictures are prepared on every request.",
           "clear_cache": "Removes every prepared picture. They are made again when needed.",
-          "show_in_sidebar": "The Shoebox panel for administrators. Actions, entities and device pictures work either way."
+          "show_in_sidebar": "The Shoebox panel, for every user: each sees the folders shared with them. Actions, entities and device pictures work either way."
         }
       }
     },
@@ -337,6 +337,12 @@
     },
     "frontend_missing": {
       "message": "The panel is missing ({module}): reinstall the integration."
+    },
+    "not_allowed": {
+      "message": "You may not do this here: ask an admin to share this folder with you."
+    },
+    "invalid_grant": {
+      "message": "Not a valid grant: {error}"
     }
   }
 }

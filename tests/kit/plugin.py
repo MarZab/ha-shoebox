@@ -6,7 +6,8 @@ Do not edit: `mise run kit:update` replaces this folder. Add fixtures in tests/c
 - `domain`: the integration's domain (DOMAIN from mise, or the only one in custom_components);
 - `config_entry`: a MockConfigEntry of the domain, added to hass but not set up, with
   `entry_data`, `entry_options` and `entry_subentries` (override them);
-- `setup_entry`: that entry, set up (fails the test when setup fails).
+- `setup_entry`: that entry, set up (fails the test when setup fails);
+- `hass_config_dir`: a temporary configuration folder per test (override it for another).
 
 Subentries: override `entry_subentries` with ConfigSubentryData, e.g.
 
@@ -46,6 +47,13 @@ def component_domain() -> str:
 # import `custom_components` first from another folder, and the integration is not found (seen
 # when only tests/kit runs).
 importlib.import_module(f"custom_components.{component_domain()}")
+
+
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Home Assistant's configuration folder: a temporary one per test, so what the integration
+    writes there (the panel's copies in .cache/, its database) stays out of the repository."""
+    return hass_tmp_config_dir
 
 
 @pytest.fixture

@@ -29,7 +29,7 @@ def missing(names: list[str], panel: bool) -> list[str]:
     """What a release zip must have and this one lacks."""
     wanted = {"manifest.json": "manifest.json" in names, "__init__.py": "__init__.py" in names}
     if panel:
-        wanted["frontend/*.js (the built panel)"] = any(
+        wanted["frontend/*.js (the built frontend)"] = any(
             n.startswith("frontend/") and n.endswith(".js") for n in names
         )
     return [name for name, present in wanted.items() if not present]

@@ -1,6 +1,6 @@
 # Actions
 
-Shoebox's actions work on files and folders in the media folders Shoebox uses. They are for administrators: a call from a user without admin rights is refused.
+Shoebox's actions work on files and folders in the media folders Shoebox uses. A call from a user needs their [grants](security.md#who-may-do-what): *view* for `shoebox.list` (it lists only what they may see), *edit* on the folders an action changes. Automations and scripts are *Automations and scripts* in the grants; at first they may change everything.
 
 Paths start with the name of a media folder: `local` is My media, so a picture there is `local/Family/beach.jpg`. Absolute paths below a chosen media folder (`/media/Family/beach.jpg`) work too. Media folders Shoebox does not use, the media folders themselves, `..` and symbolic links are refused.
 

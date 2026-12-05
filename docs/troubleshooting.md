@@ -39,7 +39,11 @@ Paths start with the name of a media folder: `local` is My media, so a picture t
 
 ## The panel is missing
 
-The panel is for administrators. It is also gone when **Show in sidebar** is off in the [options](configuration.md#options), or when you hid it in your own sidebar.
+The panel is gone when **Show in sidebar** is off in the [options](configuration.md#options), or when you hid it in your own sidebar.
+
+## The panel is empty, or says nothing is shared
+
+Nobody has shared a folder with you: an admin opens the folder in the panel and gives you **View** or **Edit** under **Who may view and edit** (the people icon). Admins have **Edit** on every media folder from the install (*Admins*, where `*`); if that grant was removed, an admin gives it back in the same list.
 
 ## Logs and diagnostics
 

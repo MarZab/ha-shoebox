@@ -20,6 +20,7 @@ after `--` go to the task.
 ```bash
 mise run check            # Lint, types and tests with coverage (what CI runs)
 mise run clean            # Remove caches and coverage files
+mise run dev:card         # Show the cards on a dev dashboard, screenshots (dev:up) [dev, cards]
 mise run dev:down         # Stop the dev Home Assistant [dev]
 mise run dev:install      # Load the integration in the dev Home Assistant and add it [dev]
 mise run dev:logs         # The Home Assistant log (follows it without arguments) [dev]
@@ -30,9 +31,9 @@ mise run dev:screenshot   # Screenshot a page of the dev HA in Chromium (dev:up)
 mise run dev:token        # Print a token for the dev HA (onboards it as dev/dev) [dev]
 mise run dev:up           # Start the dev Home Assistant (port DEV_PORT, default 8123) [dev]
 mise run format           # Apply ruff fixes and formatting
-mise run frontend:build   # Build the panel into custom_components/<domain>/frontend [panel]
-mise run frontend:test    # Frontend tests (Vitest, happy-dom; args go to vitest) [panel]
-mise run frontend:type    # TypeScript check of the frontend (tsc --noEmit) [panel]
+mise run frontend:build   # Build the frontend into custom_components/<domain>/frontend [frontend]
+mise run frontend:test    # Frontend tests (Vitest, happy-dom; args go to vitest) [frontend]
+mise run frontend:type    # TypeScript check of the frontend (tsc --noEmit) [frontend]
 mise run hassfest         # Validate with hassfest of the latest HA, as CI does
 mise run kit:ha           # Move tests and dev HA to another Home Assistant
 mise run kit:status       # Kit version, newest release, edited kit files
@@ -62,7 +63,8 @@ More: https://marzab.github.io/ha-integration-kit/features/
 ## Who owns what
 
 - **The kit's files:** `tools/kit/`, `custom_components/<domain>/_kit/`, `tests/kit/`, and
-  with a panel `frontend/src/kit/`, `frontend/test/kit/`, `vite.config.ts` and `tsconfig.json`.
+  with a frontend (a panel or cards) `frontend/src/kit/`, `frontend/test/kit/`, `vite.config.ts`
+  and `tsconfig.json`.
   Also `.github/workflows/` (add workflows of your own next to them, under other names). Never
   edit them here, and never add files to those folders: `tests/kit/test_kit.py` fails (their
   hashes are in `.kit-lock.json`). A change they need goes into ha-integration-kit; then
@@ -76,7 +78,7 @@ More: https://marzab.github.io/ha-integration-kit/features/
   adds its own, each with a reason.
 - `kit.toml` is the component's: the kit [features](features.md) it uses.
 - **The integration's own:** everything else. That includes its code, manifest, translations,
-  `quality_scale.yaml`, `tests/*.py`, the panel's own files in `frontend/`, README, CHANGELOG,
+  `quality_scale.yaml`, `tests/*.py`, the panel's and cards' own files in `frontend/`, README, CHANGELOG,
   `hacs.json` and the rest of `tools/`. Its tasks are files in `tools/tasks/`, shared code
   for them in `tools/scripts/`, its dev Home Assistant settings in `tools/`.
 - `.copier-answers.yml` records the kit version and the answers. Never edit it by hand.
@@ -122,18 +124,21 @@ More: https://marzab.github.io/ha-integration-kit/backend/database/
 ## Grants (grants feature)
 
 - `_kit/access.py` (`grants` feature): who may do what with the integration's own things. A
-  grant is who (`person.<x>`, `EVERYONE`, `AUTOMATIONS` for calls without a user,
+  grant is who (`person.<x>`, `EVERYONE`, `ADMINS` (admins at the time of asking),
+  `AUTOMATIONS` for calls without a user,
   `device:<id>` for a voice satellite), a level (`READ` < `CONTROL` < `EDIT`) and a resource
   (`kind:id` or `kind:*`); nothing granted is refused, admins included.
-  `await async_setup_access(hass, DOMAIN, kinds=[...])` in `async_setup`;
+  `await async_setup_access(hass, DOMAIN, kinds=[...])` in `async_setup`; the first grants
+  once, when `access.stored` is False (a new install);
   `access=Need(DOMAIN, level, lambda data: "kind:...")` on `@command`, `@subscription`,
   `@service` and `@tool`; `access_of(hass, DOMAIN)` for `can`, `require`, `visible` (lists),
   `async_set` (a new thing's first grants) and `async_remove_resource`.
 - `access=` checks only the resource the request names: a handler that also reads or changes
   other resources checks each with `access_of(hass, DOMAIN).require(who, level, resource)`, or
   filters a list with `visible`.
-- Refusals use `exceptions.not_allowed` in `translations/en.json`. The panel's
-  `GrantEditor({ hass, domain, resource, levels })` (from `./kit/grant-editor.js`) changes grants. Grants cannot protect
+- Refusals use `exceptions.not_allowed` in `translations/en.json`. The kit has no grant editor:
+  the panel draws its own with `<domain>/access/grants` and `<domain>/access/set` (admins and
+  `edit` on the resource only). Grants cannot protect
   entity states, events, files and backups, or an admin's automations: show only counts in
   entities, keep events short.
 
@@ -148,7 +153,28 @@ More: https://marzab.github.io/ha-integration-kit/backend/grants/
 
 More: https://marzab.github.io/ha-integration-kit/backend/assist/
 
-## Backend utilities (entities feature)
+## HTTP views (http feature)
+
+- HTTP views only for what WebSocket cannot carry (files, pictures for `<img>`, uploads,
+  devices); everything else is a WebSocket command.
+- `_kit/http.py` (`http` feature): views subclass `View` (`url`, `name = "api:<domain>:<what>"`)
+  and decorate each method with `@handler(schema, admin=..., access=Need(...))` (query
+  validated, 400; refusals 403, never 401: Home Assistant counts a 401 as a failed login);
+  `async_register_views(hass, ...)` once in `async_setup`; `http` in the manifest's
+  dependencies.
+- Raise `ServiceValidationError` (400), `NotFound` (404) or `HomeAssistantError` (500) with a
+  translation key: the answer is JSON `{message, code, placeholders}`; `HttpError(status, msg)`
+  for the rest.
+- `<img>` and downloads get `signed_url(hass, path)` from a WebSocket command (reused for half its
+  lifetime; the content's version in the query). `requires_auth = False` only with `@handler`
+  on every method (a kit test checks it); devices: `@handler(tokens=lambda request: ...)`.
+- `file_response(path, name=...)`, `cached(request, etag, max_age=...)`,
+  `receive_file(request, field, folder, max_bytes=...)` (then move or delete `.path`). Path
+  checks stay in the integration.
+
+More: https://marzab.github.io/ha-integration-kit/backend/http/
+
+## Backend utilities: Entities (entities feature)
 
 - `_kit/entity.py`: `RefreshingEntity`, an entity refreshed from the integration's own store
   after changes. Data polled from a device or service: Home Assistant's `DataUpdateCoordinator`.
@@ -157,14 +183,31 @@ More: https://marzab.github.io/ha-integration-kit/backend/assist/
   entity ids (its database, options, its own entities' unique ids with
   `async_rename_unique_ids`) rewrites them, or it points at an id that no longer exists.
 
-More: https://marzab.github.io/ha-integration-kit/backend/utilities/
+More: https://marzab.github.io/ha-integration-kit/backend/utilities/#entities
+
+## Backend utilities: When the integration is deleted
+
+- `_kit/remove.py`: `async_remove_entry` calls `async_remove_data(hass, entry,
+  entry_stores=..., entry_folders=..., stores=..., kept=...)`: an entry's own Store keys and
+  folders under `.cache/<domain>/` go with it; `.cache/<domain>/`, `stores` and the grants with
+  the last entry. A database of people's records is `kept`, never removed.
+
+More: https://marzab.github.io/ha-integration-kit/backend/utilities/#when-the-integration-is-deleted
 
 ## The panel (panel feature)
 
 - `_kit/panel.py`: `Panel`, `async_serve_frontend`, `async_register_panel`,
   `async_remove_panel`; `unversioned=True` also serves its files at a fixed URL.
 - Build panels on `KitPanel` from `frontend/src/kit/` (toolbar, `firstHass()`, `callWS()`,
-  errors).
+  errors). Toolbar parts go in its hooks (`renderActions()`, `renderToolbarStart()`,
+  `heading()`, `renderTabs()`), not in an overridden `render()`.
+- Other Lit elements of the integration (cards) take the theme variables with
+  `new ThemeController(this, () => this.hass?.themes)`.
+- `async_serve_frontend` serves each version from a copy in `.cache/<domain>/frontend/`
+  (the last three kept); link its files with `module_url()`, not the integration's folder.
+- Styles go in `css` blocks. Never put `wa-*` or the kit's `ha-*` element names in CSS
+  selectors inside plain strings (`unsafeCSS(TEXT)`, a `<style>`'s text): the build does not
+  rename them there (it warns); select by class.
 - Use Home Assistant's theme variables; `mise run dev:panel` fails when an element the panel
   uses is not loaded. Built files are not committed.
 - Elements: Home Assistant's own (`<ha-button>`, `<ha-switch>`, `<ha-checkbox>`,
@@ -176,12 +219,31 @@ More: https://marzab.github.io/ha-integration-kit/backend/utilities/
 
 More: https://marzab.github.io/ha-integration-kit/frontend/panel/
 
+## Dashboard cards (cards feature)
+
+- Cards (`cards` feature): each card extends `KitCard` from `frontend/src/kit/kit-card.ts`
+  (static `grid`, `cardSize`, `assertConfig`, `getStubConfig`, `getConfigForm()` with
+  `configForm(schema, TEXTS)`; `renderContent()`, `header()`, `firstHass()`, `callWS()`), in
+  `frontend/src/cards/<name>-card.ts`; `frontend/src/<domain>-cards.ts` only registers them
+  with `registerCard({ type, element, name, ... })`. Custom editors load with `import()`.
+- A card's tag is `<domain>-<name>-card` and never changes after a release (dashboards store
+  `custom:<tag>`). The card's container is Home Assistant's `<ha-card>` (KitCard draws it).
+- The module loads on every page through `async_setup_cards(hass, FRONTEND)` in
+  `async_setup_entry` and `async_remove_cards` in `async_unload_entry` (`_kit/cards.py`);
+  never write Lovelace resources.
+- Columns in multiples of 3; Home Assistant's theme variables; `mise run dev:card` after a card
+  changes.
+
+More: https://marzab.github.io/ha-integration-kit/frontend/cards/
+
 ## Frontend utilities (panel feature)
 
 - Dates go through `dates.ts` (`loc(hass)` follows the user's profile: time zone, 12/24 hours,
   `firstDay` for `weekStart`, `formatDateNumeric`), texts through `translator()` from
   `i18n.ts`, shared looks
   through `styles.ts`.
+- Field events through `fields.ts`: `valueOf(ev)` (never `ev.target.value`, which is `null` for
+  an empty `wa-input`), `checkedOf(ev)`, `options(list)` for a `wa-select`.
 - Frontend tests are in `frontend/test/` (Vitest, happy-dom), using `fakeHass()`, `mount()` and
   `settle()` from `frontend/test/kit/`.
 
@@ -204,7 +266,8 @@ More: https://marzab.github.io/ha-integration-kit/tasks/
 
 - The dev Home Assistant (`dev` feature) is the only one the tasks touch: `mise run dev:up`,
   `mise run dev:install` (adds the integration through its config flow, answers from
-  `tools/dev-flow.json`), `dev:token`, `dev:panel`, `dev:screenshot`, `dev:logs`. Its files are
+  `tools/dev-flow.json`), `dev:token`, `dev:panel`, `dev:card` (cards on a dashboard),
+  `dev:screenshot`, `dev:logs`. Its files are
   in `.dev/`. Users: dev/dev (owner, admin) and user/user (not an admin, `person.user`):
   `--user user`.
 - Scripted checks use `tools/kit/scripts/devha.py` (`DevHA()`, `Checks`) after

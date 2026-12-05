@@ -5,7 +5,7 @@ from pathlib import Path
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 
 from custom_components.shoebox.const import DOMAIN, SUBENTRY_ROTATION, TITLE
 
@@ -19,6 +19,14 @@ def folders(
     config.mkdir()
     hass.config.config_dir = str(config)
     hass.config.media_dirs = {"local": str(media_root)}
+
+
+@pytest.fixture(autouse=True)
+def admin_person(hass: HomeAssistant, hass_admin_user: MockUser) -> str:
+    """The admin the tests log in as is a person (grants name people; admins change everything
+    through Shoebox's default grants, grants.py)."""
+    hass.states.async_set("person.admin", "home", {"user_id": hass_admin_user.id})
+    return "person.admin"
 
 
 @pytest.fixture

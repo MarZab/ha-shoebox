@@ -32,7 +32,7 @@ Shoebox manages the pictures in Home Assistant's media folder and shows them as 
 | `image.<rotation>` | The rotation's current picture | [entities](entities.md#image) |
 | `button.<rotation>_next` | Moves the rotation to its next picture | [entities](entities.md#next-button) |
 
-The actions are for administrators. Paths start with the name of a media folder: `local` is My media, so a picture there is `local/Family/beach.jpg`.
+The actions follow [who may do what](security.md#who-may-do-what). Paths start with the name of a media folder: `local` is My media, so a picture there is `local/Family/beach.jpg`.
 
 ## Working on Shoebox
 

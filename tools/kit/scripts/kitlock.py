@@ -51,8 +51,12 @@ def answers(root: Path) -> dict[str, str]:
 
 
 def features(root: Path) -> set[str]:
-    """The features the component's kit was written for (the panel answer is one of them)."""
-    return {name for name, value in answers(root).items() if value.lower() == "true"}
+    """The features the component's kit was written for (the panel answer is one of them), and
+    `frontend` (the frontend build) with the panel or cards."""
+    have = {name for name, value in answers(root).items() if value.lower() == "true"}
+    if have & {"panel", "cards"}:
+        have.add("frontend")
+    return have
 
 
 @dataclass(frozen=True)

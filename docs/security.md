@@ -26,15 +26,30 @@ Delete is final; the panel asks first.
 
 | | Who |
 |---|---|
-| File actions (`shoebox.list`, `move`, `delete`, ...) | administrators (`async_register_admin_service`) |
-| Panel and its WebSocket commands | administrators |
-| Render view (panel pictures) | administrators, also through signed URLs |
-| Upload view | administrators |
-| Download view (original files) | administrators, also through signed URLs |
+| `shoebox.list` | lists only what the caller may see |
+| `shoebox.create_folder`, `rename`, `delete`, `rotate`, `crop` | *edit* on the folder the file or folder is in |
+| `shoebox.move` | *edit* where it is and where it goes (also in another media folder) |
+| Panel | admins in the sidebar, every user once a folder is shared with someone who is not an admin; it shows only what their grants give |
+| WebSocket `browse`, `search`, `info` | *view* (listings leave out what the user may not see; search counts only what they see towards its 100 results) |
+| WebSocket `folders` (Move's targets) | lists only folders the user may change |
+| WebSocket `edit` | *edit* |
+| Render view (panel pictures) | *view*, also through signed URLs (signed for that user) |
+| Upload view | *edit* on the folder |
+| Download view (original files) | *view*, also through signed URLs |
+| Who may view and edit (`shoebox/grants`, `shoebox/grants/set`) | admins (every grant), and whoever may *edit* a folder (its grants and those below it); saving refuses a folder they may not change, before anything changes |
+| Options and rotations | administrators (Home Assistant's settings) |
 | Device view (`/api/shoebox/image/<entity_id>`) | any logged-in user or long-lived token, or the image entity's own access token (`?token=`), which opens only that rotation |
 | Media source view (`/api/shoebox/media/...`) | any logged-in user, also through URLs Home Assistant signs for media players |
 
-The device and media source views serve only pictures of rotations, prepared: never other files, and never the original file. The device view serves a rotation's current picture, which every user also sees through its image entity. The media source view serves **every picture a rotation's patterns select**, because the media browser lists them all: a rotation makes its pictures visible to every user. Folders no rotation selects stay admin-only.
+### Grants
+
+Who may do what is a table of grants (ha-integration-kit's `grants` feature, `_kit/access.py`, kept in `.storage/shoebox.access`): who (a person, *everyone* logged in, *admins*: every admin user at the time of asking, *automations*: calls without a user, a voice satellite), a level, and where: a folder. Shoebox uses two levels: *view* (`read`) and *edit* (`edit`); the kit's middle level (`control`) gives nothing more than *view* and the editor does not offer it. The folders are `folder:local` (a media folder and everything in it), `folder:local/Family/2025` (any folder and everything below it) and `folder:*` (every media folder); the grants on a folder and on every folder above it apply. A file or folder belongs to the folder it is in, so renaming, moving or deleting a folder is a change in the folder above it. Someone with a grant further down may open the folders on the way to it, and sees in them only that way. Paths are checked after they are resolved (links followed, absolute paths), so another spelling cannot reach another folder.
+
+Nothing granted is refused, admins included. A new install (and the first start of this version) has *edit* on `folder:*` for admins and automations, which is what Shoebox allowed before grants; removing every grant stays so. Admins may always change grants, so an admin who gave everything away can give it back. Every change is logged with who made it.
+
+Refusals in the views answer **403**, not 401: Home Assistant counts a 401 as a failed login, notifies "Login attempt failed" and bans the address after too many; a logged-in user without the grant did not fail to log in. Errors that happen before a user is known (no or a wrong token) stay Home Assistant's 401.
+
+The device and media source views serve only pictures of rotations, prepared: never other files, and never the original file. The device view serves a rotation's current picture, which every user also sees through its image entity. The media source view serves **every picture a rotation's patterns select**, because the media browser lists them all: a rotation makes its pictures visible to every user. Folders no rotation selects follow the grants.
 
 ## URLs and tokens
 

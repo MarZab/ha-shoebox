@@ -24,7 +24,7 @@ test = [
   "pytest-cov",  # mise run check's coverage
   "pytest-timeout",  # a hung test fails instead of blocking CI
   "pillow-heif==1.8.1",  # manifest.json requirement
-  # What the frontend integration of that Home Assistant requires; panel tests load it.
+  # What the frontend integration of that Home Assistant requires; panel and card tests load it.
   "home-assistant-frontend==20261125.4",
   # Type checks need Home Assistant installed.
   "mypy>=1.18",

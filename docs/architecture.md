@@ -15,10 +15,11 @@
 | `__init__.py` | Setup, unload, removal | yes |
 | `config_flow.py` | Config flow, options, the rotation subentry flow | yes |
 | `services.py` | The file actions | yes |
+| `grants.py` | Who may view and edit which folder: resources, the checks on resolved paths, the first grants (on the kit's `_kit/access.py`) | yes |
 | `entity.py`, `image.py`, `button.py` | Rotation devices, image entities, Next buttons | yes |
 | `views.py` | HTTP: panel pictures, uploads, downloads, device pictures, media source pictures | yes |
 | `websocket.py` | The panel's commands | yes |
-| `_kit/` | From ha-integration-kit: serving and registering the sidebar panel (`panel.py`), WebSocket command helpers | yes |
+| `_kit/` | From ha-integration-kit: serving and registering the sidebar panel (`panel.py`), WebSocket command helpers, grants and their editor's commands (`access.py`) | yes |
 | `media_source.py` | Rotations in the media browser | yes |
 | `diagnostics.py` | Diagnostics | yes |
 | `frontend/` | The panel, built from `frontend/src/` in the repository (Lit and TypeScript on the kit's `KitPanel`; `mise run frontend:build`) | |
@@ -48,7 +49,7 @@ Who asks: the image entity (1280 × 1280, contain), the panel's render view (thu
 
 ### The panel
 
-The panel (`frontend/src/shoebox-panel.ts`) lists folders and draws the toolbar; each dialog is an element of its own in `frontend/src/shoebox/` (a name, the delete confirmation and Move in `dialog.ts`, the picture viewer and editor in `viewer.ts` with the crop in `crop.ts`, text and video in `file-dialog.ts`, Preview in `display.ts`), added to the page when it opens. It talks over the WebSocket (`websocket.py`: browse, folders, info, edit) and the file actions. Its `<img>` elements cannot send the Authorization header, so picture URLs point at the render view and are signed for the user's connection (`async_sign_path`, one hour). Uploads go to the upload view as multipart and stream to a hidden temporary file. Downloads use the download view, with a URL the panel signs through Home Assistant's `auth/sign_path`; the video player plays from the same view (Range requests for seeking), signed for four hours because every request while it plays and seeks needs a valid signature: Home Assistant's own media view serves only pictures, video and audio.
+The panel (`frontend/src/shoebox-panel.ts`) lists folders and draws the toolbar; each dialog is an element of its own in `frontend/src/shoebox/` (a name, the delete confirmation and Move in `dialog.ts`, the picture viewer and editor in `viewer.ts` with the crop in `crop.ts`, text and video in `file-dialog.ts`, Preview in `display.ts`), added to the page when it opens. It talks over the WebSocket (`websocket.py`: browse, folders, info, edit) and the file actions. A listing says whether the user may change the folder (`write`, and per item) and which grants they may change (`sharing`); the panel hides what they may not do, and **Who may view and edit** (`shoebox/sharing.ts`) shows the kit's grant editor for each of those. Its `<img>` elements cannot send the Authorization header, so picture URLs point at the render view and are signed for the user's connection (`async_sign_path`, one hour). Uploads go to the upload view as multipart and stream to a hidden temporary file. Downloads use the download view, with a URL the panel signs through Home Assistant's `auth/sign_path`; the video player plays from the same view (Range requests for seeking), signed for four hours because every request while it plays and seeks needs a valid signature: Home Assistant's own media view serves only pictures, video and audio.
 
 ## Storage
 
@@ -58,6 +59,7 @@ The panel (`frontend/src/shoebox-panel.ts`) lists folders and draws the toolbar;
 | Rotations: title, patterns and order | config subentries |
 | Rotation state: file, position, count, last step, the pictures shown this round (shuffle) | `.storage/shoebox.rotations`, keyed by subentry id, versioned |
 | Prepared pictures | `.cache/shoebox/`, one JPEG per key |
+| Grants: who may view and edit which folder | `.storage/shoebox.access` (the kit's `_kit/access.py`) |
 
 The cache key is a SHA-256 of a version number, the file's real path, size and modification time, the width, height and fit, and an extra marker (`nocrop` for the editor's uncropped base). Any change to the file gives a new key; old pictures age out. Bump `cache.VERSION` when `render` output changes.
 
@@ -77,11 +79,15 @@ The cache key is a SHA-256 of a version number, the file's real path, size and m
 
 **Edits are metadata.** EXIF orientation and the Adobe XMP crop keep the picture data untouched and the edits reversible, and other apps understand them. The cost: only JPEG can be edited, and most viewers ignore the crop.
 
-**Devices get a stable URL with a token.** Devices such as ESPHome need a URL that does not change, their own size and baseline JPEG; they authenticate as Home Assistant's image view allows: with the image entity's own short-lived access token, which a device that talks to Home Assistant reads from `entity_picture`, or with a long-lived token in a header, the standard for Home Assistant's API. The device and media source views accept any user, so a device can use a user without admin rights; they serve only pictures of rotations: the current one, and through the media browser every picture a rotation's patterns select. Choose patterns with that in mind; folders no rotation selects stay admin-only.
+**Devices get a stable URL with a token.** Devices such as ESPHome need a URL that does not change, their own size and baseline JPEG; they authenticate as Home Assistant's image view allows: with the image entity's own short-lived access token, which a device that talks to Home Assistant reads from `entity_picture`, or with a long-lived token in a header, the standard for Home Assistant's API. The device and media source views accept any user, so a device can use a user without admin rights; they serve only pictures of rotations: the current one, and through the media browser every picture a rotation's patterns select. Choose patterns with that in mind; folders no rotation selects follow the grants.
 
 **Sized for hundreds of pictures.** Listing walks the chosen media folders on demand, with no index or watcher. That keeps the code small; revisit if real use passes a few thousand files.
 
-**Media players get their own view.** Home Assistant signs media source URLs for its content user, who is not an admin, so the admin-only render view cannot serve them.
+**Media players get their own view.** Home Assistant signs media source URLs for its content user, who has no grants, so the render view cannot serve them.
+
+**Grants per folder: who, what, where.** Home Assistant has admins and users and nothing per folder, so Shoebox uses the kit's grants. A household's need is "the children change their own folder, everyone sees the family pictures, grandma sees the 2025 album": so a grant names any folder (and covers everything below it), or every media folder. The grants that apply to a path are those on its folder and every folder above it; to show who may do what, the sharing dialog is one list of who, what and where (a path to type, `*` for every media folder), through Shoebox's own `shoebox/grants` commands, since the kit's work one resource at a time and do not know that a folder covers those below it. Someone with a grant further down may open the folders on the way to it and sees in them only that way, so a grant never shows the files or folders beside it. Two levels, *view* and *edit*, because that is what a file manager needs; *edit* is the kit's `edit`, which also lets that person choose who may view and edit their folder, since deleting and renaming are managing it, not using it (the kit's `control`). Checks run on the resolved path, after the path is checked against the media folders and before anything is read or changed. Nothing granted is refused, admins included (the kit's rule); on a new install (and the update from before grants) Shoebox sets its first grants once, giving admins and automations what they had before; grants removed later stay removed. A folder that is renamed or moved keeps its grants and so do the folders below it; deleted, their grants go. Shoebox draws its own grant editor (`frontend/src/shoebox/grant-editor.ts`): the kit has none, since what a grant covers is the integration's to say.
+
+**Refusals are 403.** Home Assistant's `require_admin` answers 401, which its ban middleware counts as a failed login. The views check grants themselves and answer 403.
 
 **Deletes are final, as in Home Assistant.** Home Assistant's media browser deletes a file at once, after a confirmation, and has no trash; backups that include the media folder are how files come back. Shoebox does the same: the panel asks first, and the delete action says it cannot be undone. Unlike Home Assistant, Shoebox also deletes folders, with everything in them, since it creates them too.
 

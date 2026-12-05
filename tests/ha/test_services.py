@@ -4,11 +4,12 @@ from pathlib import Path
 from typing import Any
 
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 
 from custom_components.shoebox import imaging
+from custom_components.shoebox._kit.access import NotAllowed, access_of
 from custom_components.shoebox.const import DOMAIN
 
 from ..conftest import Tree
@@ -115,18 +116,85 @@ async def test_crop(hass: HomeAssistant, media_root: Path) -> None:
 
 
 @pytest.mark.usefixtures("loaded")
-async def test_non_admin_is_refused(
-    hass: HomeAssistant, hass_read_only_user: MockUser, tree: Tree
-) -> None:
-    tree("a.jpg")
-    with pytest.raises(Unauthorized):
-        await hass.services.async_call(
-            DOMAIN,
-            "delete",
-            {"path": "local/a.jpg"},
-            blocking=True,
-            context=Context(user_id=hass_read_only_user.id),
-        )
+async def test_grants(hass: HomeAssistant, hass_read_only_user: MockUser, tree: Tree) -> None:
+    """A non-admin who changes local/Kids and sees local/Family: a move checks both ends, and a
+    top-level folder itself (renamed with its grants) is the media folder's."""
+    root = tree("a.jpg", "Kids/k.jpg", "Family/f.jpg", "Secret/s.jpg")
+    hass.states.async_set("person.kid", "home", {"user_id": hass_read_only_user.id})
+    access = access_of(hass, DOMAIN)
+    await access.async_set("folder:local/Kids", [("person.kid", "edit")])
+    await access.async_set("folder:local/Family", [("person.kid", "read")])
+    context = Context(user_id=hass_read_only_user.id)
+
+    async def as_kid(service: str, **data: Any) -> Any:
+        try:
+            return await hass.services.async_call(
+                DOMAIN, service, data, blocking=True, return_response=True, context=context
+            )
+        except NotAllowed as err:
+            return err.translation_key
+
+    assert [i["path"] for i in (await as_kid("list", type="image"))["items"]] == [
+        "local/Family/f.jpg",
+        "local/Kids/k.jpg",
+    ]
+    table: list[tuple[str, dict[str, Any], Any]] = [
+        ("create_folder", {"path": "local/Kids/2025"}, {"path": "local/Kids/2025"}),
+        ("create_folder", {"path": "local/Family/2025"}, "not_allowed"),
+        ("create_folder", {"path": "local/New"}, "not_allowed"),
+        ("move", {"path": "local/Kids/k.jpg", "to": "local/Family"}, "not_allowed"),
+        ("move", {"path": "local/Family/f.jpg", "to": "local/Kids"}, "not_allowed"),
+        (
+            "move",
+            {"path": "local/Kids/k.jpg", "to": "local/Kids/2025"},
+            {"path": "local/Kids/2025/k.jpg"},
+        ),
+        ("rename", {"path": "local/Kids", "name": "Mine"}, "not_allowed"),
+        ("delete", {"path": "local/Secret/s.jpg"}, "not_allowed"),
+        ("rotate", {"path": "local/Family/f.jpg", "by": 90}, "not_allowed"),
+        (
+            "crop",
+            {"path": "local/Kids/2025/k.jpg", "clear": True},
+            {"path": "local/Kids/2025/k.jpg", "crop": None},
+        ),
+    ]
+    for service, data, result in table:
+        assert await as_kid(service, **data) == result, (service, data)
+    assert (root / "Secret/s.jpg").exists()
+    # an admin's rename of a top-level folder keeps who may do what with it
+    await call(hass, "rename", path="local/Kids", name="Mine")
+    assert access.grants_of("folder:local/Kids") == []
+    assert [(g.who, g.level) for g in access.grants_of("folder:local/Mine")] == [
+        ("person.kid", "edit")
+    ]
+    await call(hass, "delete", path="local/Mine")
+    assert access.grants_of("folder:local/Mine") == []
+
+
+@pytest.mark.usefixtures("loaded")
+async def test_grants_below_a_folder_follow_it(hass: HomeAssistant, tree: Tree) -> None:
+    """A grant at any depth: renaming or moving a folder above it takes it along, deleting the
+    folder removes it."""
+    tree("Family/2025/Trips/t.jpg", "Archive/")
+    access = access_of(hass, DOMAIN)
+    await access.async_set("folder:local/Family/2025/Trips", [("person.kid", "read")])
+    await access.async_set("folder:local/Family/2025", [("person.mum", "edit")])
+
+    def where() -> list[tuple[str, str]]:
+        return sorted((g.resource, g.who) for g in access.grants if g.who.startswith("person."))
+
+    await call(hass, "rename", path="local/Family/2025", name="Year")
+    assert where() == [
+        ("folder:local/Family/Year", "person.mum"),
+        ("folder:local/Family/Year/Trips", "person.kid"),
+    ]
+    await call(hass, "move", path="local/Family", to="local/Archive")
+    assert where() == [
+        ("folder:local/Archive/Family/Year", "person.mum"),
+        ("folder:local/Archive/Family/Year/Trips", "person.kid"),
+    ]
+    await call(hass, "delete", path="local/Archive/Family/Year/Trips")
+    assert where() == [("folder:local/Archive/Family/Year", "person.mum")]
 
 
 async def test_not_set_up(hass: HomeAssistant, entry: MockConfigEntry) -> None:

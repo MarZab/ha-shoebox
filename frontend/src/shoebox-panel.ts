@@ -1,5 +1,6 @@
-// The admin sidebar panel "Shoebox" of the shoebox component: files and folders in the chosen
-// media folders (thumbnails, upload by drop or picker, rename, move, delete, rotate, crop, text
+// The sidebar panel "Shoebox" of the shoebox component: files and folders in the chosen
+// media folders, as far as the user's grants go (what they may not change has no button; the
+// server checks every request) (thumbnails, upload by drop or picker, rename, move, delete, rotate, crop, text
 // preview, video player, download). Lit + TypeScript on the kit's KitPanel (hass, narrow, route,
 // firstHass(), callWS()); its toolbar carries the panel's actions. Home Assistant's elements from
 // the kit (ha-button, ha-dropdown) and Web Awesome's (wa-input, wa-dialog, wa-callout,
@@ -12,6 +13,7 @@
 // display.ts), added to the page when opened and removed when closed.
 
 import {
+  mdiAccountMultipleOutline,
   mdiAlertCircle,
   mdiAlphaABoxOutline,
   mdiCheckCircle,
@@ -49,6 +51,7 @@ import { alertBox, commonStyles, type Field, type Hass, type Host, iconButton, m
 import { ShoeboxConfirm, type ShoeboxDialog, ShoeboxMove, ShoeboxPrompt } from "./shoebox/dialog.js";
 import { ShoeboxDisplay } from "./shoebox/display.js";
 import { ShoeboxFile } from "./shoebox/file-dialog.js";
+import { ShoeboxSharing } from "./shoebox/sharing.js";
 import {
   AUDIO, base, DOWNLOAD_URL, folderOfRoute, type Item, type Listing, parent, playable, previewable, routeOf, shownPath,
   shownView, sizeText, storedView, storeView, UPLOAD_URL, VIDEO, type View, VIEWS,
@@ -85,6 +88,8 @@ export class ShoeboxPanel extends KitPanel implements Host {
     _uploads: { state: true },
     _drop: { state: true },
     _broken: { state: true },
+    _write: { state: true },
+    _sharing: { state: true },
   };
 
   static styles = [
@@ -181,6 +186,10 @@ export class ShoeboxPanel extends KitPanel implements Host {
   declare _drop: { folder: string; tile: string | null } | null;
   /** Thumbnails that could not be shown (file gone, unreadable): an icon instead. */
   declare _broken: Set<string>;
+  /** The user may upload and make folders in the folder shown. */
+  declare _write: boolean;
+  /** The grants the user may change here, narrowest first (the sharing dialog). */
+  declare _sharing: string[];
 
   private _single: string | null = null; // the one chosen media folder, if there is one
   private _shownFolder: string | null = null;
@@ -209,6 +218,8 @@ export class ShoeboxPanel extends KitPanel implements Host {
     this._uploads = [];
     this._drop = null;
     this._broken = new Set();
+    this._write = false;
+    this._sharing = [];
     this._bindDrop();
   }
 
@@ -342,6 +353,8 @@ export class ShoeboxPanel extends KitPanel implements Host {
       this._loadedAt = Date.now();
       this._items = r.items;
       this._titles = r.titles;
+      this._write = r.write === true;
+      this._sharing = r.sharing ?? [];
       this._shownFolder = r.path ?? this._folder;
       this._loading = false;
     } catch (err) {
@@ -436,6 +449,10 @@ export class ShoeboxPanel extends KitPanel implements Host {
     if (v === "settings") this._openSettings();
     else if (v === "search") this._toggleSearch();
     else if (v.startsWith("view-")) this._setView(v.slice(5) as View);
+  }
+
+  private _openSharing(): void {
+    this.openDialog(ShoeboxSharing.create(this._folder, this));
   }
 
   private _openSettings(): void {
@@ -542,7 +559,7 @@ export class ShoeboxPanel extends KitPanel implements Host {
       return tile ? ((tile as HTMLElement).dataset.folder ?? null) : null;
     };
     const mark = (tile: string | null) => {
-      const folder = tile ?? this._folder;
+      const folder = tile ?? (this._write ? this._folder : "");
       // the top level: drop on a media folder
       this._drop = { folder, tile };
     };
@@ -560,7 +577,8 @@ export class ShoeboxPanel extends KitPanel implements Host {
       if (!hasFiles(e)) return;
       e.preventDefault();
       const tile = tileOf(e);
-      if (e.dataTransfer) e.dataTransfer.dropEffect = tile || this._folder ? "copy" : "none";
+      // the folder shown takes files when the user may change it; a folder's tile: the server decides
+      if (e.dataTransfer) e.dataTransfer.dropEffect = tile || (this._folder && this._write) ? "copy" : "none";
       if (tile !== this._drop?.tile) mark(tile);
     });
     this.addEventListener("dragleave", (e) => {
@@ -570,7 +588,8 @@ export class ShoeboxPanel extends KitPanel implements Host {
     this.addEventListener("drop", (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      const folder = tileOf(e) ?? this._folder;
+      const tile = tileOf(e);
+      const folder = tile ?? (this._write ? this._folder : "");
       clear();
       if (folder) this._upload([...(e.dataTransfer?.files ?? [])], folder);
     });
@@ -701,8 +720,10 @@ export class ShoeboxPanel extends KitPanel implements Host {
       ${open ? menuItem("open", openIcon, t("open")) : nothing}
       ${it.type === "image" ? menuItem("display", mdiMonitorEye, t("display_try")) : nothing}
       ${it.type !== "folder" ? menuItem("download", mdiDownloadOutline, t("download")) : nothing}
-      ${menuItem("rename", mdiRenameOutline, t("rename"))} ${menuItem("move", mdiFolderMoveOutline, t("move"))}
-      ${menuItem("delete", mdiDeleteOutline, t("delete"), true)}
+      ${it.write
+        ? html`${menuItem("rename", mdiRenameOutline, t("rename"))} ${menuItem("move", mdiFolderMoveOutline, t("move"))}
+            ${menuItem("delete", mdiDeleteOutline, t("delete"), true)}`
+        : nothing}
     </ha-dropdown>`;
   }
 
@@ -749,7 +770,11 @@ export class ShoeboxPanel extends KitPanel implements Host {
             .filter(Boolean)
             .join(" · ");
     if (!this._items.length) {
-      const empty = searching ? t("no_results", { query: this._query }) : t("empty");
+      const empty = searching
+        ? t("no_results", { query: this._query })
+        : !this._folder
+          ? t("nothing_shared") // the top level lists every media folder the user may open
+          : t(this._write ? "empty" : "empty_read");
       return html`<div class="card"><div class="empty"><wa-icon .path=${searching ? mdiMagnify : mdiImagePlusOutline}></wa-icon><p>${empty}</p></div></div>`;
     }
     const drop = this._drop?.tile;
@@ -817,7 +842,7 @@ export class ShoeboxPanel extends KitPanel implements Host {
   render() {
     const t = this.t;
     const top = !this._folder; // the top level lists the media folders: uploads and new folders go into one of them
-    const filesOnly = top || (!!this._loadError && !this._query);
+    const filesOnly = top || (!!this._loadError && !this._query) || !this._write;
     const dropText = this._drop?.folder ? t("drop_here", { folder: this.shown(this._drop.folder) }) : "";
     return html`
       <div class="toolbar">
@@ -827,6 +852,9 @@ export class ShoeboxPanel extends KitPanel implements Host {
         ${filesOnly
           ? nothing
           : iconButton({ path: mdiUpload, label: t("upload"), v: "upload", onClick: () => this.renderRoot.querySelector<HTMLInputElement>("#picker")?.click() })}
+        ${this._sharing.length && !this._loadError
+          ? iconButton({ path: mdiAccountMultipleOutline, label: t("sharing"), v: "sharing", onClick: () => this._openSharing() })
+          : nothing}
         ${iconButton({ path: mdiRefresh, label: t("refresh"), v: "refresh", onClick: () => void this.reload() })}
         <ha-dropdown placement="bottom-end" id="settings-menu" @wa-select=${this._settingsMenu}>
           ${iconButton({ path: mdiDotsVertical, label: t("menu"), slot: "trigger" })}
@@ -837,8 +865,9 @@ export class ShoeboxPanel extends KitPanel implements Host {
               ><wa-icon slot="icon" .path=${VIEW_ICONS[v]}></wa-icon>${t(`view_${v}` as Key)}</ha-dropdown-item
             >`,
           )}
-          <wa-divider></wa-divider>
-          ${menuItem("settings", mdiCogOutline, t("rotations_and_settings"))}
+          ${this.hass?.user?.is_admin
+            ? html`<wa-divider></wa-divider>${menuItem("settings", mdiCogOutline, t("rotations_and_settings"))}`
+            : nothing}
         </ha-dropdown>
       </div>
       <div class="scroller">

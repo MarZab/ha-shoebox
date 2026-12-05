@@ -100,6 +100,12 @@ class Shoebox:
         except MediaError:
             return path.name
 
+    async def canonical(self, path: str, *, allow_folder: bool = False) -> str:
+        """The path as rotations store it and grants are checked on (grants.py), whatever form
+        the caller used (absolute, through a link); it need not exist."""
+        real = await self.run(partial(self.library.resolve, path, allow_folder=allow_folder))
+        return self.library.relative(real)
+
     async def run[T](self, func: Callable[..., T], *args: Any) -> T:
         """Run file or picture work in the executor; its errors become translated HA errors."""
         try:

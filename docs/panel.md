@@ -1,12 +1,16 @@
 # Panel
 
-The **Shoebox** panel in the sidebar manages the media folders. It is for administrators; others do not see it.
+The **Shoebox** panel in the sidebar manages the media folders. Admins have it; once a folder is shared with someone who is not an admin, every user has it and sees the folders shared with them: what they may only see has no Upload, New folder, Rename, Move, Delete or Edit.
 
 ![The Shoebox panel](images/panel.jpg)
 
 ## Browsing
 
 The panel opens at the media folders Shoebox uses, named as in Home Assistant's media browser: by their directory, such as `media` for My media. (Paths in actions and patterns use the folder's ID instead, such as `local/Family/beach.jpg`.) When Shoebox uses only one media folder, the panel opens that folder directly, as Home Assistant's media browser does, and **Media** at the top of the path stands for it. Inside them, folders come first, then files, each sorted by name; pictures show a thumbnail with their [edits](editing.md) applied. Click a folder to open it, and the path at the top to go back. Hidden files and symbolic links are not shown.
+
+## Who may view and edit
+
+The people icon in the toolbar opens **Who may view and edit**, for admins and whoever may change the folder shown. It is one list of who may do what where, as far as you may change it (admins: every grant): each row is a person, *Everyone logged in*, *Admins* or *Automations and scripts*; **View** or **Edit**; and where, a folder's path as after `/shoebox/folder/` in the address (`local/Family`), or `*` for every media folder. A new row starts at the folder you are in. A grant on a folder covers every folder in it. Save sends the whole list; a folder you may not change is refused. More in [who may do what](security.md#who-may-do-what).
 
 ## Uploading
 

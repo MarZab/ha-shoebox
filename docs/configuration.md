@@ -30,7 +30,7 @@ Rotations are added afterwards, from the same page: see [rotations](rotations.md
 | Media folders | My media | The media folders Shoebox works on; at least one. Removing a folder here only takes it out of Shoebox's reach: its files stay. Rotations whose patterns name it find no pictures there any more. |
 | Cache size | 512 MB | How much space prepared pictures may take. When the cache grows past this, the pictures used least recently are removed. **0** turns the cache off: nothing is stored and pictures are prepared on every request. See [cache](cache.md). |
 | Clear the cache | off | Removes every prepared picture when you save. They are made again when needed. The dialog shows how many pictures the cache holds now. |
-| Show in sidebar | on | The Shoebox panel for administrators. Off removes it for everyone; actions, entities and device pictures keep working. To hide the panel only for yourself, edit your own sidebar instead. |
+| Show in sidebar | on | The Shoebox panel, for every user; each sees what is shared with them. Off removes it for everyone; actions, entities and device pictures keep working. To hide the panel only for yourself, edit your own sidebar instead. |
 
 Changes apply when you save; no restart is needed.
 

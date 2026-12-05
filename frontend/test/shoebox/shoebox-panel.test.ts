@@ -12,10 +12,12 @@ import { fakeHass, type FakeHass, mount, settle } from "../kit/fake-hass.js";
 
 const TITLES = { local: "media" };
 const FOLDER: Item[] = [
-  { path: "local/Family", name: "Family", type: "folder", modified: 1_700_000_000 },
-  { path: "local/beach.jpg", name: "beach.jpg", type: "image", size: 2048, thumb: "/api/shoebox/render?x=1" },
-  { path: "local/notes.txt", name: "notes.txt", type: "file", size: 10 },
+  { path: "local/Family", name: "Family", type: "folder", modified: 1_700_000_000, write: true },
+  { path: "local/beach.jpg", name: "beach.jpg", type: "image", size: 2048, thumb: "/api/shoebox/render?x=1", write: true },
+  { path: "local/notes.txt", name: "notes.txt", type: "file", size: 10, write: true },
 ];
+/** The same folder for someone who may only see it. */
+const READ_ONLY: Item[] = FOLDER.map((item) => ({ ...item, write: false }));
 
 let hass: FakeHass;
 let services: WsMessage[];
@@ -26,17 +28,21 @@ beforeEach(() => {
 });
 afterEach(() => document.body.replaceChildren());
 
-async function panel(path = "", handlers: Record<string, (msg: WsMessage) => unknown> = {}): Promise<ShoeboxPanel> {
+async function panel(
+  path = "",
+  handlers: Record<string, (msg: WsMessage) => unknown> = {},
+  extra: Parameters<typeof fakeHass>[1] = {},
+): Promise<ShoeboxPanel> {
   services = [];
   hass = fakeHass({
-    "shoebox/browse": (msg) => ({ items: msg.path === "local" ? FOLDER : [], titles: TITLES, path: msg.path }),
+    "shoebox/browse": (msg) => ({ items: msg.path === "local" ? FOLDER : [], titles: TITLES, path: msg.path, write: true, sharing: [] }),
     "shoebox/search": () => ({ items: [FOLDER[1]], titles: TITLES, more: false }),
     call_service: (msg) => {
       services.push(msg);
       return { response: null };
     },
     ...handlers,
-  });
+  }, extra);
   const el = await mount<ShoeboxPanel>("shoebox-panel", { hass, route: { prefix: "/shoebox", path } });
   await settle(el);
   await settle(el);
@@ -47,6 +53,10 @@ const $ = <T extends Element = HTMLElement>(el: LitElement, sel: string) => el.s
 const $$ = (el: LitElement, sel: string) => [...el.shadowRoot!.querySelectorAll<HTMLElement>(sel)];
 const text = (n: Element | null) => (n?.textContent ?? "").replace(/\s+/g, " ").trim();
 const browsed = () => hass.calls.filter((c) => c.type === "shoebox/browse").map((c) => c.path);
+
+/** The values of a tile's ⋮ menu. */
+const menu = (el: LitElement, name: string) =>
+  $$(el, `.tile[aria-label="${name}"] .item-menu ha-dropdown-item`).map((i) => i.getAttribute("value"));
 
 /** Picks an entry of a tile's ⋮ menu (the menu's wa-select event). */
 function pick(el: LitElement, name: string, value: string): void {
@@ -130,6 +140,42 @@ describe("shoebox-panel", () => {
     confirm.querySelector<HTMLElement>('[data-dlg="ok"]')!.click();
     await settle(el);
     expect(text(dialog(el, "shoebox-confirm")!.querySelector(".dlg-error"))).toBe("Not allowed");
+  });
+
+  it("offers no changes in a folder the user may only see", async () => {
+    const el = await panel("", {
+      "shoebox/browse": (msg) => ({ items: msg.path === "local" ? READ_ONLY : [], titles: TITLES, path: msg.path, write: false, sharing: [] }),
+    });
+    expect($(el, '[data-v="upload"]')).toBeNull();
+    expect($(el, '[data-v="new-folder"]')).toBeNull();
+    expect($(el, '[data-v="sharing"]')).toBeNull();
+    expect(menu(el, "beach.jpg")).toEqual(["open", "display", "download"]);
+    expect(text($(el, ".tile")?.closest(".grid") ?? null)).toContain("Family");
+  });
+
+  it("tells a user with nothing shared, and hides the settings from non-admins", async () => {
+    const el = await panel(
+      "",
+      { "shoebox/browse": () => ({ items: [], titles: {}, path: "", write: false, sharing: [] }) },
+      { user: { id: "u2", name: "Kid", is_admin: false, is_owner: false } },
+    );
+    expect(text($(el, ".empty"))).toBe("Nothing is shared with you here yet. Ask an admin to share a folder with you.");
+    expect($(el, '#settings-menu ha-dropdown-item[value="settings"]')).toBeNull();
+  });
+
+  it("shows who may see and change, one list starting at the folder shown", async () => {
+    const el = await panel("/folder/local/Kids", {
+      "shoebox/browse": (msg) => ({ items: [], titles: TITLES, path: msg.path, write: true, sharing: ["folder:local/Kids", "folder:*"] }),
+      "shoebox/grants": () => ({ grants: [{ who: "everyone", level: "edit", where: "local/Kids" }] }),
+    });
+    $(el, '[data-v="sharing"]')!.click();
+    await settle(el);
+    const sharing = dialog(el, "shoebox-sharing")!;
+    expect(text(sharing.querySelector(".dlg-title"))).toBe("Who may view and edit");
+    const editor = sharing.querySelector<LitElement & { levels: Record<string, string>; here: string }>(".grant-editor")!;
+    await settle(editor);
+    expect([editor.here, editor.levels]).toEqual(["local/Kids", { read: "View", edit: "Edit" }]);
+    expect(hass.calls.filter((c) => c.type === "shoebox/grants")).toHaveLength(1);
   });
 
   it("shows a listing that fails, with the way back to the top", async () => {

@@ -120,5 +120,7 @@ async def test_cache_options(
 ) -> None:
     folder = put_variants(hass, 10 * MB, 10 * MB)
     await options(hass, loaded, **values)
-    assert [p.name for p in folder.iterdir()] == kept
+    # the panel's frontend copies (.cache/shoebox/frontend, the kit's) are not the cache's
+    assert sorted(p.name for p in folder.iterdir() if p.is_file()) == kept
+    assert (folder / "frontend").is_dir()
     assert loaded.runtime_data.cache.enabled is enabled

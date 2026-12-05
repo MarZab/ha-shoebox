@@ -57,7 +57,8 @@ class Library:
         for name, folder in self.folders.items():
             root = os.path.realpath(folder)
             if str(real) == root or str(real).startswith(root.rstrip(os.sep) + os.sep):
-                return self.join(name, media.relative(folder, real))
+                rest = media.relative(folder, real)
+                return self.join(name, "" if rest == "." else rest)  # the folder itself: "local"
         raise MediaError("outside_media", path=str(real))
 
     @contextmanager
@@ -109,22 +110,27 @@ class Library:
         entry = Entry(path, "image" if media.is_image(path) else "file", 0, 0)
         return bool(media.select_pictures([entry], patterns))
 
-    def search(self, path: str, text: str, limit: int) -> tuple[list[Entry], bool]:
-        """Names containing `text` below a folder ("" searches every media folder)."""
+    def search(
+        self, path: str, text: str, limit: int, keep: Callable[[Entry], bool] = lambda _: True
+    ) -> tuple[list[Entry], bool]:
+        """Names containing `text` below a folder ("" searches every media folder) whose entry
+        (its outside path, "local/...") `keep` keeps; the limit counts only those."""
         if not path.strip().strip("/"):
             found: list[Entry] = []
             for name, folder in sorted(self.folders.items()):
                 if not folder.is_dir():
                     continue
                 # with nothing left of the limit, this only finds out whether there are more
-                entries, more = media.search(folder, "", text, limit - len(found))
+                entries, more = media.search(
+                    folder, "", text, limit - len(found), _inside(name, keep)
+                )
                 found += [_prefixed(name, e) for e in entries]
                 if more:
                     return found, True
             return found, False
         name, folder, rest = self.locate(path)
         with self._in(name):
-            entries, more = media.search(folder, rest, text, limit)
+            entries, more = media.search(folder, rest, text, limit, _inside(name, keep))
         return [_prefixed(name, e) for e in entries], more
 
     def list_folder(self, path: str = "") -> tuple[str, list[Entry]]:
@@ -174,6 +180,11 @@ class Library:
 
     def finish_upload(self, folder: Path, tmp: Path, file_name: str) -> str:
         return self.relative(upload.finish(folder, tmp, file_name))
+
+
+def _inside(name: str, keep: Callable[[Entry], bool]) -> Callable[[Entry], bool]:
+    """`keep` for the entries of one media folder, which `keep` sees by their outside path."""
+    return lambda e: keep(_prefixed(name, e))
 
 
 def _prefixed(name: str, entry: Entry) -> Entry:

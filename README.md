@@ -32,6 +32,12 @@ Home Assistant's media browser can upload and delete files. Shoebox adds what it
 
 Shoebox works on the media folders you choose: My media, and any added with `media_dirs` in `configuration.yaml`. Removing the integration leaves your files as they are. More in [configuration](docs/configuration.md).
 
+## Who may do what
+
+Each person may **view** a folder (open, search, download) or **edit** it (also upload, make folders, rename, move, delete, turn and crop, and choose who else may). You give that to any folder, which covers everything in it, or to every media folder, so each child can have a folder of their own and grandma just the 2025 album: open the folder in the panel and choose **Who may view and edit** (the people icon). Admins, and whoever may change a folder, see it there.
+
+Nothing given is nothing allowed, admins included. When you update to this version, admins and automations (scripts, automations: calls without a user) may change every media folder, which is what Shoebox allowed before; a new install starts the same way. Everyone else sees an empty panel until you share a folder with them. An admin without a person (Settings → People) gets nothing: give them a grant from another admin's panel, or create their person. Rotations, their image entities and the device URL are not affected: they show their pictures to every user, as before.
+
 ## Get started
 
 The [quick start](docs/quick-start.md) adds a rotation and puts it on a dashboard, with screenshots, and connects an ESPHome display. The [actions and entities](docs/README.md#actions-and-entities) are listed in the documentation.
@@ -40,7 +46,7 @@ The [quick start](docs/quick-start.md) adds a rotation and puts it on a dashboar
 
 - Rotate and crop work on JPEG files. Other formats (PNG, HEIC, ...) are shown and served, but not edited.
 - Shoebox works on the media folders chosen at setup. A large network share makes rotations slower, since each step lists its pictures.
-- The panel is for administrators.
+- Who may view and edit which folders is set in the panel (**Who may view and edit**, below). At first that is admins and automations only, as before; see [who may do what](docs/security.md#who-may-do-what).
 - It is made for a household media folder: hundreds of pictures, not a photo library.
 
 ## Documentation

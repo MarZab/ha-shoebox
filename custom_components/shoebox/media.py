@@ -128,17 +128,20 @@ def walk(root: Path) -> list[Entry]:
     return sorted(_walk(root, "."), key=lambda e: e.path)
 
 
-def search(root: Path, path: str, text: str, limit: int) -> tuple[list[Entry], bool]:
+def search(
+    root: Path, path: str, text: str, limit: int, keep: Callable[[Entry], bool] = lambda _: True
+) -> tuple[list[Entry], bool]:
     """Folders and files below the folder `path` ("" is the root) whose name contains `text`,
-    ignoring case, as Home Assistant's media search does; at most `limit`, and whether there
-    were more. The walk stops at the limit, so a large library costs no more than that."""
+    ignoring case, as Home Assistant's media search does, and that `keep` keeps; at most `limit`,
+    and whether there were more. The walk stops at the limit, so a large library costs no more
+    than that."""
     folder = resolve(root, path or ".", allow_root=True)
     if not folder.is_dir():
         raise MediaError("not_a_folder", path=path)
     needle = text.strip().casefold()
     found: list[Entry] = []
     for entry in _walk(root, os.path.relpath(folder, os.path.realpath(root))):
-        if needle in entry.name.casefold():
+        if needle in entry.name.casefold() and keep(entry):
             if len(found) == limit:
                 return found, True
             found.append(entry)

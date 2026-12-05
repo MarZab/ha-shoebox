@@ -199,14 +199,20 @@ export class ShoeboxViewer extends ShoeboxDialog {
 
   protected renderHeaderActions(): unknown {
     const t = this.host.t;
+    const write = this._current.write === true; // the server checks it too
     return html`${iconButton({ path: mdiMonitorEye, label: t("display_try"), slot: "header-actions", v: "display",
         onClick: () => this.host.openDisplay({ ...this._current, type: "image" }) })}
-      ${iconButton({ path: mdiImageEditOutline, label: t("edit"), slot: "header-actions", v: "edit",
-        disabled: !this._info?.editable || this._cropMode, onClick: () => this._edit() })}
+      ${write
+        ? iconButton({ path: mdiImageEditOutline, label: t("edit"), slot: "header-actions", v: "edit",
+            disabled: !this._info?.editable || this._cropMode, onClick: () => this._edit() })
+        : nothing}
       <ha-dropdown slot="header-actions" placement="bottom-end" @wa-select=${this._more}>
         ${iconButton({ path: mdiDotsVertical, label: t("menu"), slot: "trigger" })}
-        ${menuItem("download", mdiDownloadOutline, t("download"))} ${menuItem("rename", mdiRenameOutline, t("rename"))}
-        ${menuItem("move", mdiFolderMoveOutline, t("move"))} ${menuItem("delete", mdiDeleteOutline, t("delete"), true)}
+        ${menuItem("download", mdiDownloadOutline, t("download"))}
+        ${write
+          ? html`${menuItem("rename", mdiRenameOutline, t("rename"))} ${menuItem("move", mdiFolderMoveOutline, t("move"))}
+              ${menuItem("delete", mdiDeleteOutline, t("delete"), true)}`
+          : nothing}
       </ha-dropdown>`;
   }
 

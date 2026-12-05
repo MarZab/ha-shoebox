@@ -16,6 +16,9 @@
 // Web Awesome's icon element is replaced by the kit's (frontend/src/kit/wa-icon.ts): it draws
 // an @mdi/js path (.path) and Web Awesome's own icons as MDI, with no icon files to fetch.
 //
+// An element name used as a CSS selector in a plain string (unsafeCSS(TEXT), a <style>'s text)
+// is not renamed: the build warns about it (plainCssNames). Write such styles in css``.
+//
 // Home Assistant's own Web Awesome elements (frontend/src/kit/ha/: ha-button, ha-switch, ...,
 // Web Awesome's with the styles and defaults Home Assistant gives them) are renamed the same
 // way in the panel's code: <ha-button> becomes agenda-ha-button. Only those: other ha-* names
@@ -86,6 +89,94 @@ export function renamer(elements: string[], prefix: string, ha: string[] = []) {
   };
 }
 
+/** The string literals of some JavaScript or TypeScript: each one's text, where it starts, and
+ * the tag of a template literal (css, html, ...; "" for none). Comments are skipped; a template
+ * literal's ${...} parts are skipped too (their own strings are found). */
+export function stringLiterals(code: string): { text: string; start: number; tag: string }[] {
+  const found: { text: string; start: number; tag: string }[] = [];
+  const open: { braces: number; tag: string }[] = []; // template literals in a ${...}: depth, tag
+  let braces = 0;
+  let i = 0;
+  const template = (from: number, tag: string) => {
+    // from the character after ` (or after the } of a ${...}) to the closing ` or the next ${
+    let j = from;
+    let text = "";
+    while (j < code.length && code[j] !== "`") {
+      if (code[j] === "\\") {
+        text += code.slice(j, j + 2);
+        j += 2;
+      } else if (code[j] === "$" && code[j + 1] === "{") {
+        found.push({ text, start: from, tag });
+        open.push({ braces, tag });
+        braces++;
+        return j + 2;
+      } else text += code[j++];
+    }
+    found.push({ text, start: from, tag });
+    return j + 1;
+  };
+  while (i < code.length) {
+    const c = code[i];
+    if (c === "/" && code[i + 1] === "/") i = code.indexOf("\n", i) < 0 ? code.length : code.indexOf("\n", i);
+    else if (c === "/" && code[i + 1] === "*") {
+      const end = code.indexOf("*/", i + 2);
+      i = end < 0 ? code.length : end + 2;
+    } else if (c === "'" || c === '"') {
+      let j = i + 1;
+      while (j < code.length && code[j] !== c && code[j] !== "\n") j += code[j] === "\\" ? 2 : 1;
+      found.push({ text: code.slice(i + 1, j), start: i + 1, tag: "" });
+      i = j + 1;
+    } else if (c === "`") {
+      const tag = /([\w$.]+)\s*$/.exec(code.slice(Math.max(0, i - 40), i))?.[1] ?? "";
+      i = template(i + 1, tag);
+    } else if (c === "{") {
+      braces++;
+      i++;
+    } else if (c === "}") {
+      braces--;
+      i++;
+      if (open.length && braces === open[open.length - 1].braces) {
+        i = template(i, open.pop()!.tag); // the rest of the same template literal
+      }
+    } else i++;
+  }
+  return found;
+}
+
+/** Web Awesome's and the kit's Home Assistant element names used as CSS selectors in plain
+ * strings (unsafeCSS(TEXT), a style element's text): the build renames element names in
+ * templates, css`` blocks and lookups only, so such a selector stops matching in production.
+ * Returns each name and its line. Lookups (querySelector("wa-input")) are renamed: not listed. */
+export function plainCssNames(
+  code: string,
+  elements: string[],
+  ha: string[] = [],
+): { name: string; line: number }[] {
+  const name = new RegExp(
+    // not after "/": a path ("../kit/wa-icon.js" in an import) is no selector
+    `(?<![-.\\w$/]|<\\/?)(wa-(?:${alternatives(elements)})|ha-(?:${alternatives(ha)}))(?![-\\w])`,
+    "g",
+  );
+  // a selector: the name followed by a class, id, attribute, pseudo-class or part, a combinator,
+  // a comma or a rule's {
+  const selector = /^(?:[.#[:]|\s*[{,>~+])/;
+  const lookup =
+    /\b(?:querySelector(?:All)?|closest|matches|createElement|customElements\.(?:get|whenDefined))(?:<[^>()]*>)?\(\s*$/;
+  const found: { name: string; line: number }[] = [];
+  for (const s of stringLiterals(code)) {
+    if (["css", "html", "svg"].includes(s.tag)) continue; // renamed, or not CSS
+    if (lookup.test(code.slice(Math.max(0, s.start - 80), s.start - 1))) continue;
+    // CSS comments blanked out (same length: the lines stay right)
+    const text = s.text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
+    for (const m of text.matchAll(name)) {
+      if (!selector.test(text.slice(m.index + m[0].length))) continue;
+      const line = code.slice(0, s.start + m.index).split("\n").length;
+      found.push({ name: m[1], line });
+    }
+  }
+  return found;
+}
+
 /** The Vite plugin. `domain` is the integration's; without one (tests) nothing is renamed. */
 export function webAwesome(root: string, domain: string | undefined): Plugin {
   const icon = resolve(root, "frontend/src/kit/wa-icon.ts");
@@ -117,6 +208,12 @@ export function webAwesome(root: string, domain: string | undefined): Plugin {
         return { code: rename.library(code), map: null };
       }
       if (file.startsWith(resolve(root, "frontend")) && /\.[cm]?[jt]s$/.test(file)) {
+        for (const { name, line } of plainCssNames(code, names?.elements ?? [], ha)) {
+          this.warn(
+            `${file}:${line}: ${name} as a CSS selector in a plain string is not renamed and ` +
+              "will not match in the build: write it in a css`` block",
+          );
+        }
         return { code: rename.source(code), map: null };
       }
       return null;

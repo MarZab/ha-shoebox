@@ -403,6 +403,8 @@ KIT_ERRORS = {
     },
     "database": {"database_closed": "{name} is closed; reload the integration."},
     "panel": {"frontend_missing": "The panel is missing ({module}): reinstall the integration."},
+    "frontend": {"frontend_missing": "The frontend is missing ({module}): reinstall it."},
+    "cards": {"frontend_missing": "The cards are missing ({module}): reinstall the integration."},
 }
 
 

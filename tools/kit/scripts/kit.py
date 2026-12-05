@@ -61,7 +61,8 @@ def script(name: str, *args: str) -> None:
     run(sys.executable, SCRIPTS / name, *args, env={"PYTHONPATH": path})
 
 
-def has_panel() -> bool:
+def has_frontend() -> bool:
+    """The frontend build (the panel or cards)."""
     return Path("package.json").is_file()
 
 
@@ -109,9 +110,9 @@ def type_(args: list[str]) -> int:
 
 @task("test")
 def test(args: list[str]) -> int:
-    """pytest (the integration's tests load the built panel; --exact drops packages the lock no
+    """pytest (the integration's tests load the built frontend; --exact drops packages the lock no
     longer has, so an old pytest plugin does not load)."""
-    if has_panel():
+    if has_frontend():
         frontend_build([])
     run("uv", "run", "--exact", "--group", "test", "pytest", *args)
     return 0
@@ -119,13 +120,13 @@ def test(args: list[str]) -> int:
 
 @task("check")
 def check(args: list[str]) -> int:
-    """What CI runs (after lint and type, its mise dependencies): the panel's types and build,
-    pytest with coverage, the panel's tests, then the component's own check:<name> tasks."""
-    if has_panel():
+    """What CI runs (after lint and type, its mise dependencies): the frontend's types and build,
+    pytest with coverage, the frontend's tests, then the component's own check:<name> tasks."""
+    if has_frontend():
         frontend_type([])
         frontend_build([])
     run("uv", "run", "--exact", "--group", "test", "pytest", "--cov", "--cov-report=term-missing")
-    if has_panel():
+    if has_frontend():
         frontend_test([])
     for name in own_checks():
         run("mise", "run", name)
@@ -208,17 +209,37 @@ def newest_home_assistant() -> str:
         return str(json.load(response)["info"]["version"])
 
 
-# --- the panel ------------------------------------------------------------------------------
+# --- the frontend ---------------------------------------------------------------------------
 
 
-def npm_ready() -> None:
-    """node_modules as package-lock.json says (npm ci); the very first run npm install, which
-    writes package-lock.json (commit it)."""
+def npm_lock_stale(package: Path, lock: Path) -> bool:
+    """package-lock.json is behind package.json: older than it, or without one of its
+    dependencies as package.json asks for it (kit:update adds dependencies to package.json only)."""
+    if package.stat().st_mtime > lock.stat().st_mtime:
+        return True
+    wanted = json.loads(package.read_text(encoding="utf-8"))
+    locked = json.loads(lock.read_text(encoding="utf-8")).get("packages", {}).get("", {})
+    for group in ("dependencies", "devDependencies"):
+        have = locked.get(group, {})
+        if any(have.get(name) != spec for name, spec in wanted.get(group, {}).items()):
+            return True
+    return False
+
+
+def npm_ready() -> bool:
+    """node_modules as package-lock.json says (npm ci). npm install instead when there is no
+    package-lock.json yet or it is behind package.json; it writes package-lock.json (commit it).
+    Returns whether package-lock.json changed."""
     lock, installed = Path("package-lock.json"), Path("node_modules/.package-lock.json")
-    if not lock.is_file():
+    before = lock.read_bytes() if lock.is_file() else None
+    if before is None or npm_lock_stale(Path("package.json"), lock):
         run("npm", "install", *NPM_QUIET)
     elif not installed.is_file() or lock.stat().st_mtime > installed.stat().st_mtime:
         run("npm", "ci", *NPM_QUIET)
+    changed = (lock.read_bytes() if lock.is_file() else None) != before
+    if changed:
+        print("package-lock.json changed (npm install): commit it", file=sys.stderr)
+    return changed
 
 
 @task("frontend:build")
@@ -336,14 +357,39 @@ def dev_panel(args: list[str]) -> int:
     return 0
 
 
+@task("dev:card")
+def dev_card(args: list[str]) -> int:
+    """[--user user]: put the integration's cards (their stub configurations) on a dashboard of
+    the dev Home Assistant (/dev-cards, saved there), screenshots in light and dark in
+    .dev/screenshots/cards/; fails when a card is not in the card picker or does not render."""
+    user = args[args.index("--user") + 1] if "--user" in args else "dev"
+    devenv = dev()
+    devenv.prepare()
+    subprocess.run(
+        [sys.executable, str(SCRIPTS / "dev_token.py"), devenv.url(), "--user", user],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        env={**os.environ, **devenv.pythonpath()},
+    )
+    devenv.playwright(
+        SCRIPTS / "card_check.py",
+        devenv.url(),
+        domain().replace("_", "-"),
+        ".dev/screenshots/cards",
+        "--user",
+        user,
+    )
+    return 0
+
+
 @task("dev:install")
 def install(args: list[str]) -> int:
     """The integration into the dev Home Assistant (its dependency dev:up started it): build
-    the panel, restart, add it through the config flow. Only this repository's dev Home
+    the frontend, restart, add it through the config flow. Only this repository's dev Home
     Assistant: hosts get the integration through their own tooling."""
     devenv = dev()
     devenv.prepare()
-    if has_panel():
+    if has_frontend():
         frontend_build([])
     devenv.compose("restart", "homeassistant", capture=True)
     script("dev_install.py", devenv.url(), domain(), *args)
@@ -364,9 +410,11 @@ def _kit_import(*modules: str) -> str:
 FEATURE_USES = {
     "panel": _kit_import("panel"),
     "database": _kit_import("database", "sqlite", "backup"),
-    "grants": _kit_import("access") + r"|from\s+\S*kit/grant-editor",
+    "grants": _kit_import("access"),
     "assist": _kit_import("llm"),
     "entities": _kit_import("entity", "renames"),
+    "http": _kit_import("http"),
+    "cards": _kit_import("cards", "frontend") + r"|from\s+\S*kit/kit-card",
     "dev": r"(from|import)\s+(devha|devenv)\b",
     "next_ha": r"(?!)",
 }
@@ -465,7 +513,19 @@ def kit_update(args: list[str]) -> int:
         kit_features = [f for f in chosen if f != "panel"]
         data = ["-d", f"features={json.dumps(kit_features)}", "-d", f"panel={'panel' in chosen}"]
     old_lock = Path(".kit-lock.json").read_text() if Path(".kit-lock.json").is_file() else ""
+    package = Path("package.json")
+    old_package = package.read_bytes() if package.is_file() else None
     run("uvx", f"copier=={COPIER_VERSION}", "update", "--skip-answered", *data, *args)
+    if package.is_file() and package.read_bytes() != old_package:
+        # the kit's package.json may name new dependencies: the lock follows, or `npm ci` fails
+        if shutil.which("npm"):
+            npm_ready()
+        else:
+            print(
+                "warning: package.json changed: run `mise run frontend:build` (it updates "
+                "package-lock.json) and commit package-lock.json",
+                file=sys.stderr,
+            )
     if chosen is not None and features and chosen != features[0]:
         # kit.toml (the component's own, copier leaves it) lists what the component now has
         text = Path("kit.toml").read_text(encoding="utf-8")

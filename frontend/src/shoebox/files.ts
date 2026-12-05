@@ -13,6 +13,8 @@ export interface Item {
   modified?: number;
   /** A signed thumbnail URL (pictures). */
   thumb?: string;
+  /** The user may rename, move, delete or edit it (their grants; the server checks again). */
+  write?: boolean;
 }
 
 /** A listing: shoebox/browse (path) and shoebox/search (more). */
@@ -22,6 +24,10 @@ export interface Listing {
   titles: Record<string, string>;
   path?: string;
   more?: boolean;
+  /** shoebox/browse: the user may upload and make folders here. */
+  write?: boolean;
+  /** shoebox/browse: the grants the user may change ("folder:local/Kids", ...), narrowest first. */
+  sharing?: string[];
 }
 
 /** shoebox/info and shoebox/edit: a picture with its edits. */

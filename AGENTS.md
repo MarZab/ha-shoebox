@@ -31,11 +31,11 @@ Follow what core integrations do. When unsure, look at a current core integratio
 - **Manifest**: `domain` and `name` first, then keys alphabetical. Keep `requirements` minimal; Pillow comes with Home Assistant.
 - **Config entries**: typed `ShoeboxConfigEntry`, state on `entry.runtime_data`. `async_setup_entry` and `async_unload_entry` return a bool: Home Assistant 2026.10 requires it. Find the loaded entry with `hass.config_entries.async_loaded_entries`. One update listener reloads the entry on option and subentry changes.
 - **No YAML**: `cv.config_entry_only_config_schema`.
-- **Actions**: registered in `async_setup`, admin-only. Schema in `services.yaml`, names and descriptions in the translations, icons in `icons.json`.
+- **Actions**: registered in `async_setup`, checked against the grants (`grants.py`). Schema in `services.yaml`, names and descriptions in the translations, icons in `icons.json`.
 - **Errors**: the modules without Home Assistant raise `errors.ShoeboxError` subclasses with a key from `errors.MESSAGES`; `Shoebox.run` turns them into `ServiceValidationError` with that translation key. Every key is in `translations/en.json` and `sl.json`.
 - **Entities**: `has_entity_name`, a device per rotation (`DeviceEntryType.SERVICE`), unique ids from the subentry id, translation keys.
 - **I/O**: nothing blocking in the event loop; file and picture work runs in the executor through `Shoebox.run`.
-- **HTTP views**: `requires_auth = True`; admin-only views use `require_admin`. Picture URLs for `<img>` are signed with `async_sign_path`.
+- **HTTP views**: `requires_auth = True`; they check grants themselves and refuse with 403 (never `require_admin`: its 401 counts as a failed login). Picture URLs for `<img>` are signed with `async_sign_path`.
 - **Frontend**: `panel_custom` and static paths; the kit's Home Assistant elements (`ha-button`, `ha-dropdown`, ...) and Web Awesome's (`wa-input`, `wa-dialog`, `wa-callout`, ...), as `tools/kit/AGENTS.md` says, and Home Assistant's theme variables; every visible text through `frontend/src/shoebox/i18n.ts` in English and Slovenian. `mise run frontend:build` builds the panel into `custom_components/shoebox/frontend/` (not in Git).
 - **Logging**: `_LOGGER = logging.getLogger(__name__)`, no f-strings in log calls; INFO only for user actions such as uploads.
 
@@ -85,7 +85,7 @@ backlog task create "Title" -d "…" --ac "…" -l <label> -m <milestone>
 1. **Everything stays in the chosen media folders.** Outside paths start with a folder's name (`local/…`) and go through `Library`, which uses `media.resolve` per folder.
 2. **Never overwrite a user file by accident.** Uploads claim a free name; edits replace atomically.
 3. **The cache deletes only its own files.**
-4. **Admin-only stays admin-only**: actions, panel, WebSocket commands, render and upload views. The device and media source views serve only rotation pictures.
+4. **Grants decide**: every action, WebSocket command and view on media files checks the asker's grants on the resolved path (`grants.py`): *see* to read, *change* to write, every folder a request touches; listings leave out what the asker may not see. Settings stay admin-only. The device and media source views serve only rotation pictures.
 5. **Modules without Home Assistant stay without it.**
 6. **Version**: `manifest.json` is the single source; release tags `vX.Y.Z` match it. Never edit the version by hand: only `mise run release` changes it, with the tag in the same push.
 

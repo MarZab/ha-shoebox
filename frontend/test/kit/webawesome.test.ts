@@ -1,7 +1,7 @@
 // Tests of Web Awesome in panels (from ha-integration-kit; do not edit, `mise run kit:update`
 // replaces frontend/test/kit/): the build's renames, the kit's icon element in Web Awesome, and
 // the kit's Home Assistant elements next to Web Awesome's own.
-import { mdiBabyBottle, mdiCheck } from "@mdi/js";
+import { mdiBabyBottle } from "@mdi/js";
 import "@home-assistant/webawesome/dist/components/button/button.js";
 import "@home-assistant/webawesome/dist/components/checkbox/checkbox.js";
 import { describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { renamer } from "../../../tools/kit/scripts/webawesome.ts";
 import { HaButton } from "../../src/kit/ha/button.js";
 import "../../src/kit/ha/switch.js";
-import { KitWaIcon } from "../../src/kit/wa-icon.js";
+import { KitWaIcon, loadSystemIcons, systemIcon } from "../../src/kit/wa-icon.js";
 
 const elements = ["button", "dropdown", "dropdown-item", "icon", "select", "spinner"];
 
@@ -81,7 +81,7 @@ describe("the kit's icon in Web Awesome", () => {
     icon.remove();
   });
 
-  it("draws Web Awesome's own icons as MDI", async () => {
+  it("draws Web Awesome's own icons, loaded when first drawn", async () => {
     const box = document.createElement("wa-checkbox") as HTMLElement & {
       checked: boolean;
       updateComplete: Promise<boolean>;
@@ -90,8 +90,13 @@ describe("the kit's icon in Web Awesome", () => {
     document.body.append(box);
     await box.updateComplete;
     const icon = box.shadowRoot!.querySelector("wa-icon") as unknown as KitWaIcon;
+    const icons = await loadSystemIcons();
     await icon.updateComplete;
-    expect(icon.shadowRoot!.querySelector("path")!.getAttribute("d")).toBe(mdiCheck);
+    const drawn = icon.shadowRoot!.querySelector("svg")!;
+    expect(drawn.outerHTML).toContain(icons.solid.check.match(/ d="([^"]+)"/)![1]);
+    expect(drawn.getAttribute("aria-hidden")).toBe("true");
+    expect(systemIcon(icons, "eye", "regular")).toBe(icons.regular.eye);
+    expect(systemIcon(icons, "no-such-icon")).toBe(icons.regular["circle-question"]);
     box.remove();
   });
 });

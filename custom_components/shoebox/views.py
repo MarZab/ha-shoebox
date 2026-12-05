@@ -14,13 +14,13 @@ from homeassistant.components.http import (
     KEY_HASS,
     KEY_HASS_USER,
     HomeAssistantView,
-    require_admin,
 )
 from homeassistant.components.image.const import DATA_COMPONENT as IMAGE_COMPONENT
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from . import imaging, upload
+from ._kit.access import NotAllowed
 from .const import (
     CONF_PATTERNS,
     DEVICE_IMAGE_URL,
@@ -34,6 +34,7 @@ from .const import (
     RENDER_URL,
     UPLOAD_URL,
 )
+from .grants import CHANGE, SEE, folder_resource, grants_of, item_resource, who_of_user
 from .runtime import Shoebox, loaded_entry, loaded_shoebox, rotations_of
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,6 +68,23 @@ def jpeg(data: bytes, etag: str, max_age: int) -> web.Response:
     )
 
 
+async def _allowed(request: web.Request, path: str, level: str, *, folder: bool = False) -> str:
+    """The canonical path, when the request's user may `level` it (`folder`: what is in that
+    folder, as uploads; otherwise the folder the file is in). Raises NotAllowed, which the views
+    answer with 403: Home Assistant counts a 401 as a failed login (a notification, and towards
+    an IP ban), and this user did log in."""
+    hass = request.app[KEY_HASS]
+    shoebox = loaded_shoebox(hass)
+    rel = await shoebox.canonical(path, allow_folder=folder)
+    resource = folder_resource(rel) if folder else item_resource(rel)
+    grants_of(hass).require(who_of_user(request[KEY_HASS_USER]), level, resource)
+    return rel
+
+
+def refused(view: HomeAssistantView, err: NotAllowed) -> web.Response:
+    return view.json_message(str(err), 403)
+
+
 class RenderView(HomeAssistantView):
     """A picture in the chosen media folders, prepared at a size, for the panel's images.
 
@@ -80,7 +98,6 @@ class RenderView(HomeAssistantView):
     name = "api:shoebox:render"
     requires_auth = True
 
-    @require_admin
     async def get(self, request: web.Request) -> web.Response:
         hass = request.app[KEY_HASS]
         q = request.query
@@ -93,8 +110,9 @@ class RenderView(HomeAssistantView):
         except ValueError:
             return self.json_message(LOOK_HELP, 400)
         try:
+            path = await _allowed(request, q.get("path", ""), SEE)
             variant = await loaded_shoebox(hass).picture(
-                q.get("path", ""),
+                path,
                 width,
                 height,
                 fit,
@@ -102,6 +120,8 @@ class RenderView(HomeAssistantView):
                 look=look,
                 store=q.get("cache") != "0",
             )
+        except NotAllowed as err:
+            return refused(self, err)
         except HomeAssistantError as err:
             return self.json_message(str(err), 404)
         response = jpeg(variant.data, variant.key, 3600)
@@ -215,7 +235,7 @@ class MediaView(HomeAssistantView):
 
 
 class DownloadView(HomeAssistantView):
-    """A file from the chosen media folders, as it is: ?path=<path>. Admins only, like the panel.
+    """A file from the chosen media folders, as it is: ?path=<path>, for whoever may see it.
 
     The panel saves files through a signed URL, and reads the start of text files with a Range
     request through fetchWithAuth.
@@ -225,12 +245,14 @@ class DownloadView(HomeAssistantView):
     name = "api:shoebox:download"
     requires_auth = True
 
-    @require_admin
     async def get(self, request: web.Request) -> web.StreamResponse:
         hass = request.app[KEY_HASS]
         try:
+            path = await _allowed(request, request.query.get("path", ""), SEE)
             shoebox = loaded_shoebox(hass)
-            real = await shoebox.run(shoebox.library.resolve_file, request.query.get("path", ""))
+            real = await shoebox.run(shoebox.library.resolve_file, path)
+        except NotAllowed as err:
+            return refused(self, err)
         except HomeAssistantError as err:
             return self.json_message(str(err), 404)
         disposition = f"attachment; filename*=UTF-8''{quote(real.name)}"
@@ -244,15 +266,15 @@ class _TooLarge(Exception):
 class UploadView(HomeAssistantView):
     """POST multipart/form-data with a part named "file" to ?folder=<folder>, such as local/Family.
 
-    The declared type must be a picture, video or audio. The body streams into a hidden temporary
-    file in the folder, which then moves to a free name: an existing file is never replaced.
+    Needs change on that folder. The declared type must be a picture, video or audio. The body
+    streams into a hidden temporary file in the folder, which then moves to a free name: an
+    existing file is never replaced.
     """
 
     url = UPLOAD_URL
     name = "api:shoebox:upload"
     requires_auth = True
 
-    @require_admin
     async def post(self, request: web.Request) -> web.Response:
         hass = request.app[KEY_HASS]
         too_large = f"larger than {MAX_UPLOAD_BYTES // 1024 // 1024} MB"
@@ -262,9 +284,10 @@ class UploadView(HomeAssistantView):
             shoebox = loaded_shoebox(hass)
             if not request.content_type.startswith("multipart/"):
                 return self.json_message("send multipart/form-data with a part named file", 400)
-            folder = await shoebox.run(
-                shoebox.library.upload_folder, request.query.get("folder", "")
-            )
+            target = request.query.get("folder", "")
+            if target.strip().strip("/"):  # "" is refused below, as before
+                target = await _allowed(request, target, CHANGE, folder=True)
+            folder = await shoebox.run(shoebox.library.upload_folder, target)
             reader = await request.multipart()
             part = await reader.next()
             while part is not None and not (
@@ -276,6 +299,8 @@ class UploadView(HomeAssistantView):
             name = await shoebox.run(upload.safe_name, part.filename)
             await shoebox.run(upload.check_type, name, part.headers.get(hdrs.CONTENT_TYPE))
             rel = await self._store(shoebox, part, folder, name)
+        except NotAllowed as err:
+            return refused(self, err)
         except HomeAssistantError as err:
             return self.json_message(str(err), 400)
         except _TooLarge:

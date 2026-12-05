@@ -2,27 +2,30 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 
+from ._kit.access import access_of
 from ._kit.panel import Panel, async_register_panel, async_remove_panel, async_serve_frontend
+from ._kit.remove import async_remove_data
 from .const import (
     DOMAIN,
     PANEL_ELEMENT,
     PANEL_ICON,
     PANEL_URL_PATH,
     STORAGE_KEY,
-    STORAGE_VERSION,
     SUBENTRY_ROTATION,
     TITLE,
 )
-from .runtime import Shoebox, chosen_folders, variant_cache
+from .grants import async_first_grants, async_setup_grants, async_shared_beyond_admins
+from .runtime import Shoebox, chosen_folders
 from .services import async_setup_services
 from .views import DeviceImageView, DownloadView, MediaView, RenderView, UploadView
 from .websocket import async_setup_websocket
@@ -30,7 +33,9 @@ from .websocket import async_setup_websocket
 DATA_FRONTEND_VERSION: HassKey[str] = HassKey(f"{DOMAIN}_frontend_version")
 # The sidebar panel, shown while Show in sidebar is on. It stays registered across a reload of the
 # entry (options and rotations reload it); it goes when Show in sidebar is turned off, the entry
-# is disabled, or Shoebox is removed.
+# is disabled, or Shoebox is removed. Admins get it, as before grants; once a folder is shared with
+# someone who is not an admin, every user gets it, and sees in it what their grants give them
+# (grants.py).
 PANEL = Panel(
     domain=DOMAIN,
     element=PANEL_ELEMENT,
@@ -47,6 +52,7 @@ type ShoeboxConfigEntry = ConfigEntry[Shoebox]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    await async_setup_grants(hass)
     async_setup_services(hass)
     async_setup_websocket(hass)
     hass.http.register_view(RenderView())
@@ -81,13 +87,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> b
         if sub.subentry_type == SUBENTRY_ROTATION
     )
     entry.runtime_data = shoebox
+    await async_first_grants(hass)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if shoebox.show_in_sidebar:
-        await async_register_panel(hass, PANEL, hass.data[DATA_FRONTEND_VERSION])
+        await _async_show_panel(hass)
+
+        @callback
+        def grants_changed() -> None:
+            hass.async_create_task(_async_show_panel(hass))
+
+        entry.async_on_unload(access_of(hass, DOMAIN).async_listen(grants_changed))
     else:
         async_remove_panel(hass, PANEL)
     return True
+
+
+async def _async_show_panel(hass: HomeAssistant) -> None:
+    """The panel, for admins only until something is shared with someone else."""
+    shared = await async_shared_beyond_admins(hass)
+    panel = replace(PANEL, require_admin=not shared)
+    await async_register_panel(hass, panel, hass.data[DATA_FRONTEND_VERSION])
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> bool:
@@ -101,10 +121,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> None:
-    """Removing the integration removes its panel, rotation state and cache; media files stay."""
+    """Deleting the integration removes its panel, rotation state, grants and cache; the media
+    files are the person's and stay."""
     async_remove_panel(hass, PANEL)
-    await Store[dict[str, object]](hass, STORAGE_VERSION, STORAGE_KEY).async_remove()
-    await hass.async_add_executor_job(variant_cache(hass, entry.options).clear)
+    await async_remove_data(hass, entry, stores=[STORAGE_KEY])
 
 
 async def _async_reload(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> None:
