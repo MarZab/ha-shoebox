@@ -8,6 +8,7 @@ All notable changes to Shoebox are listed here. Versions follow [Semantic Versio
 - A user without the right gets *403 Forbidden* from Shoebox's picture, upload and download addresses instead of *401*, which Home Assistant counted as a failed login (a "Login attempt failed" notification and a step towards an IP ban).
 - A renamed or moved folder keeps who may view and edit it, and so do the folders in it; a deleted one takes their grants with it.
 - Deleting the integration also removes its grants and its whole cache folder (`.cache/shoebox/`); the media files stay.
+- The panel is built on Home Assistant's own buttons, switches, fields and dialogs, so it looks and behaves like the rest of Home Assistant (theme, dark mode, focus and hover).
 - **Diagnostics** no longer hold the names of your media folders, rotation patterns or the pictures rotations show: they count them instead (folders, patterns, pictures, cache use).
 - Rotation state saved by a newer Shoebox keeps what that release added; a file from a newer major version stops Shoebox with a message instead of being written over.
 - Fields a newer Shoebox adds inside a rotation's saved state are kept and written back with that rotation, not dropped.
