@@ -19,10 +19,19 @@ type SystemIcons = Record<string, Record<string, string>>;
 let systemIcons: SystemIcons | undefined;
 let loading: Promise<SystemIcons> | undefined;
 
-/** Web Awesome's built-in icons (its "system" library: Font Awesome's SVGs), loaded once. */
-export function loadSystemIcons(): Promise<SystemIcons> {
-  loading ??= import("@home-assistant/webawesome/dist/components/icon/library.system.js").then(
-    (m) => (systemIcons = m.icons),
+const importSystemIcons = async (): Promise<SystemIcons> =>
+  (await import("@home-assistant/webawesome/dist/components/icon/library.system.js")).icons;
+
+/** Web Awesome's built-in icons (its "system" library: Font Awesome's SVGs), loaded once; when
+ * loading fails (offline, a new version's chunk gone), the next call tries again. `load`: for
+ * tests. */
+export function loadSystemIcons(load = importSystemIcons): Promise<SystemIcons> {
+  loading ??= load().then(
+    (icons) => (systemIcons = icons),
+    (error: unknown) => {
+      loading = undefined;
+      throw error;
+    },
   );
   return loading;
 }
@@ -93,7 +102,11 @@ export class KitWaIcon extends LitElement {
     }
     if (!this.name) return nothing;
     if (!systemIcons) {
-      void loadSystemIcons().then(() => this.requestUpdate());
+      // when loading fails the icon stays empty; its next render tries again
+      loadSystemIcons().then(
+        () => this.requestUpdate(),
+        () => undefined,
+      );
       return nothing;
     }
     // the package's own SVG text, not data from the page

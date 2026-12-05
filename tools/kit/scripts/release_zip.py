@@ -1,7 +1,7 @@
 """Zip custom_components/<domain>/ (with its built panel) for a GitHub release; HACS installs it
 when hacs.json says zip_release. The files are at the zip's root; caches are left out. The zip
-must have manifest.json and, with a panel (package.json), the built panel (frontend/*.js):
-otherwise it fails, rather than release an integration without its panel.
+must have manifest.json and, with a frontend (package.json: a panel or cards), the built files
+(frontend/*.js): otherwise it fails, rather than release an integration without its frontend.
 
 Usage: release_zip.py <domain> [zip path]   (default <domain>.zip)
 """

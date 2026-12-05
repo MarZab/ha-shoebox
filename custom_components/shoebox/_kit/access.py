@@ -35,13 +35,14 @@ itself, or filters them, or it hands out what no grant gives:
     inboxes = access.visible(who, READ, [f"inbox:{i}" for i in all_ids])
 
 A refusal raises NotAllowed, a HomeAssistantError translated with `exceptions.not_allowed` (and a
-bad grant from the editor `exceptions.invalid_grant`) in the
+bad grant sent to `<domain>/access/set` `exceptions.invalid_grant`) in the
 integration's translations/en.json (a kit test asks for it when the integration uses grants).
-Admins, and whoever has EDIT on a resource, change its grants (the panel's grant editor, through
-`<domain>/access/grants` and `<domain>/access/set`); every change is logged with who made it.
+Admins, and whoever has EDIT on a resource, change its grants (with `<domain>/access/grants` and
+`<domain>/access/set`, from the integration's own editor); every change is logged with who made it.
 Grants are kept in Home Assistant's store (.storage/<domain>.access). A renamed person keeps its
-grants; a removed person or device leaves grants that give nobody anything (the editor shows them
-as unknown); async_remove_resource drops a removed thing's grants.
+grants. A removed person's grants go with it (Home Assistant gives its entity id to the next
+person of that name, who must not get them); a removed device leaves grants that give nobody
+anything (an editor shows them as unknown); async_remove_resource drops a removed thing's grants.
 
 What grants cannot protect: entity states (every user sees them), events (admins can subscribe),
 files and backups, and an admin's automations (they call actions without a user).
@@ -70,12 +71,12 @@ from homeassistant.core import (
 from homeassistant.exceptions import HomeAssistantError, UnknownUser
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.llm import LLMContext
-from homeassistant.helpers.storage import Store
 from homeassistant.util.hass_dict import HassKey
 import probatio
 
 from . import Need as Need  # here too: `from ._kit.access import Need`
 from .remove import on_last_removal
+from .store import VersionedStore, keep_unknown
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,7 +89,14 @@ ADMINS: Final = "admins"
 AUTOMATIONS: Final = "automations"
 DEVICE_PREFIX: Final = "device:"
 
-STORAGE_VERSION = 1
+
+class AccessStore(VersionedStore[dict[str, Any]]):
+    """The grants, in .storage/<domain>.access: {"grants": [{who, level, resource}]}."""
+
+    VERSION = 1
+    MINOR_VERSION = 1
+
+
 _WHO = re.compile(r"^(everyone|admins|automations|person\.[a-z0-9_]+|device:[A-Za-z0-9_-]+)$")
 
 
@@ -180,13 +188,15 @@ class Access:
         self.hass = hass
         self.domain = domain
         self.kinds = frozenset(kinds)
-        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{domain}.access")
+        self._store = AccessStore(hass, f"{domain}.access")
+        self._loaded: dict[str, Any] | None = None
         self._grants: list[Grant] = []
         self._stored = False
         self._listeners: list[Callable[[], None]] = []
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
+        self._loaded = data
         self._stored = data is not None
         self._grants = [
             Grant(g["who"], g["level"], g["resource"]) for g in (data or {}).get("grants", [])
@@ -262,7 +272,7 @@ class Access:
         self, resource: str, grants: Iterable[tuple[str, str]], *, by: Who | None = None
     ) -> None:
         """`resource`'s grants become `grants` ((who, level) pairs); a resource's first grants
-        (by=None: the integration itself) or a change from the grant editor."""
+        (by=None: the integration itself) or a change from an editor (`<domain>/access/set`)."""
         self._check_resource(resource)
         new = list(dict.fromkeys(Grant(who, level, resource) for who, level in grants))
         for grant in new:
@@ -295,6 +305,20 @@ class Access:
         await self._save()
         _LOGGER.info("%s grants of %s now belong to %s (renamed)", self.domain, old, new)
 
+    async def async_remove_who(self, who: str) -> None:
+        """A removed person's grants go with it (its entity id may be given to a new person)."""
+        gone = [g for g in self._grants if g.who == who]
+        if not gone:
+            return
+        self._grants = [g for g in self._grants if g.who != who]
+        await self._save()
+        _LOGGER.info(
+            "%s grants of %s removed (the person was removed): %s",
+            self.domain,
+            who,
+            [f"{g.resource}:{g.level}" for g in gone],
+        )
+
     @callback
     def async_listen(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
         """Call `listener` (in the event loop) after every change of the grants, and of who they
@@ -317,11 +341,13 @@ class Access:
         a new install)."""
         self._grants = []
         self._stored = False
+        self._loaded = None
         await self._store.async_remove()
         self._changed()
 
     async def _save(self) -> None:
-        await self._store.async_save({"grants": [g.as_dict() for g in self._grants]})
+        grants = {"grants": [g.as_dict() for g in self._grants]}
+        await self._store.async_save(keep_unknown(self._loaded, grants))
         self._stored = True
         self._changed()
 
@@ -332,9 +358,10 @@ async def async_setup_access(
     *,
     kinds: Collection[str],
 ) -> Access:
-    """Load the integration's grants, follow person renames and register the grant editor's
-    commands. Call once, in async_setup. On a new install (`access.stored` is False) the
-    integration sets its first grants, e.g. in async_setup_entry."""
+    """Load the integration's grants, follow person renames and removals, and register the commands
+    an editor uses. Call once, in async_setup. On a new install (`access.stored` is False)
+    the integration sets its first grants in async_setup_entry, not in async_setup: deleted and
+    added again in one run, async_setup does not run again."""
     access = Access(hass, domain, kinds)
     await access.async_load()
     hass.data.setdefault(_ACCESS, {})[domain] = access
@@ -356,6 +383,18 @@ async def async_setup_access(
             hass.async_create_task(access.async_rename(data["old_entity_id"], data["entity_id"]))
 
     hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, rename, event_filter=renamed)
+
+    @callback
+    def person_removed(data: er.EventEntityRegistryUpdatedData) -> bool:
+        return data["action"] == "remove" and data["entity_id"].startswith("person.")
+
+    @callback
+    def remove_person(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        hass.async_create_task(access.async_remove_who(event.data["entity_id"]))
+
+    hass.bus.async_listen(
+        er.EVENT_ENTITY_REGISTRY_UPDATED, remove_person, event_filter=person_removed
+    )
 
     # who the grants reach changed: users (admin or not), and a person's user
     @callback

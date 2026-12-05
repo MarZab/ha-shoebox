@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import logging
 from typing import Any
 
 from homeassistant.auth.models import User
@@ -16,6 +17,7 @@ from homeassistant.helpers import entity_registry as er, llm
 from homeassistant.setup import async_setup_component
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from .plugin import component_domain
@@ -114,6 +116,26 @@ async def test_grants_are_kept_and_follow_renamed_people(
     assert access.grants == []
 
 
+async def test_a_removed_persons_grants_go_with_it(
+    hass: HomeAssistant, access: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Home Assistant gives a removed person's entity id to the next person of that name: the
+    new person.ana must not get the removed one's grants."""
+    caplog.set_level(logging.INFO)
+    kit = _kit("access")
+    registry = er.async_get(hass)
+    registry.async_get_or_create("person", "person", "ana", suggested_object_id="ana")
+    registry.async_get_or_create("person", "person", "bor", suggested_object_id="bor")
+    await access.async_set("inbox:family", [("person.ana", kit.EDIT), ("person.bor", kit.READ)])
+    registry.async_remove("person.ana")
+    await hass.async_block_till_done()
+    assert access.grants == [kit.Grant("person.bor", kit.READ, "inbox:family")]
+    assert "grants of person.ana removed" in caplog.text
+    entry = registry.async_get_or_create("person", "person", "ana2", suggested_object_id="ana")
+    assert entry.entity_id == "person.ana"  # the same id again: no grants
+    assert access.grants == [kit.Grant("person.bor", kit.READ, "inbox:family")]
+
+
 async def test_stored_tells_a_new_install_and_removed_grants_stay_removed(
     hass: HomeAssistant,
 ) -> None:
@@ -139,6 +161,30 @@ async def test_stored_tells_a_new_install_and_removed_grants_stay_removed(
     stop()
     await access.async_set("inbox:*", [])
     assert len(heard) == 3
+
+
+async def test_deleted_and_added_again_in_one_run_gets_first_grants_again(
+    hass: HomeAssistant, access: Any
+) -> None:
+    """async_setup runs once per run: the first grants are set in async_setup_entry, which sees
+    `stored` False again after the last entry was deleted (remove.py drops the grants)."""
+    kit, remove = _kit("access"), _kit("remove")
+
+    async def setup_entry() -> None:  # the integration's async_setup_entry
+        if not kit.access_of(hass, DOMAIN).stored:
+            await kit.access_of(hass, DOMAIN).async_set("inbox:*", [(kit.ADMINS, kit.EDIT)])
+
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    await setup_entry()
+    await access.async_set("inbox:*", [(kit.EVERYONE, kit.READ)])  # changed by an admin
+    await hass.config_entries.async_remove(entry.entry_id)
+    await remove.async_remove_data(hass, entry)  # the last entry: the grants go
+    assert (access.stored, access.grants) == (False, [])
+
+    MockConfigEntry(domain=DOMAIN).add_to_hass(hass)  # added again, no restart
+    await setup_entry()
+    assert access.grants == [kit.Grant(kit.ADMINS, kit.EDIT, "inbox:*")]
 
 
 async def test_listeners_hear_who_the_grants_reach_change(
@@ -231,6 +277,49 @@ async def test_commands_actions_and_tools_check_grants(
     assert not await ask(None, "sat2")
     assert not await ask(None, None)
     assert not await ask(hass_read_only_user.id, "sat1")  # a user asks as themselves
+
+
+async def test_a_subscription_ends_when_its_grant_goes(
+    hass: HomeAssistant,
+    access: Any,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_user: User,
+    hass_read_only_access_token: str,
+) -> None:
+    """access= on a subscription is checked again whenever the grants or who they reach change:
+    no events after the grant is gone."""
+    kit, ws = _kit("access"), _kit("websocket")
+    _person(hass, "person.ana", hass_read_only_user)
+    await access.async_set("inbox:family", [("person.ana", kit.READ)])
+    need = kit.Need(DOMAIN, kit.READ, lambda data: f"inbox:{data['inbox']}")
+    listeners: list[Any] = []
+
+    @ws.subscription(
+        {probatio.Required("type"): f"{DOMAIN}/watch", probatio.Required("inbox"): str},
+        access=need,
+    )
+    async def watch(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+        send: Any,
+    ) -> Any:
+        listeners.append(send)
+        return lambda: listeners.remove(send)
+
+    ws.async_register(hass, watch)
+    ana = await hass_ws_client(hass, hass_read_only_access_token)
+    await ana.send_json_auto_id({"type": f"{DOMAIN}/watch", "inbox": "family"})
+    subscribed = await ana.receive_json()
+    assert subscribed["success"]
+
+    await access.async_set("inbox:family", [("person.ana", kit.EDIT)])  # still may read
+    assert len(listeners) == 1
+    await access.async_set("inbox:family", [])
+    ended = await ana.receive_json()
+    assert (ended["id"], ended["success"]) == (subscribed["id"], False)
+    assert ended["error"]["translation_key"] == "not_allowed"
+    assert listeners == []
 
 
 async def test_the_grant_editor_commands(

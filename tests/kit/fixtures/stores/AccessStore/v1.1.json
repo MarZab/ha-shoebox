@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "minor_version": 1,
+  "key": "domain.access",
+  "data": {
+    "grants": [
+      {"who": "person.ana", "level": "edit", "resource": "shelf.jams"},
+      {"who": "everyone", "level": "read", "resource": "shelf.jams"}
+    ]
+  }
+}

@@ -97,6 +97,8 @@ def lint(args: list[str]) -> int:
 
 @task("format")
 def format_(args: list[str]) -> int:
+    # formatted first: ruff check fails on what only the formatter fixes (a long line)
+    run("uv", "run", "ruff", "format", ".", *args)
     run("uv", "run", "ruff", "check", "--fix", ".")
     run("uv", "run", "ruff", "format", ".", *args)
     return 0
@@ -213,28 +215,46 @@ def newest_home_assistant() -> str:
 
 
 def npm_lock_stale(package: Path, lock: Path) -> bool:
-    """package-lock.json is behind package.json: older than it, or without one of its
-    dependencies as package.json asks for it (kit:update adds dependencies to package.json only)."""
-    if package.stat().st_mtime > lock.stat().st_mtime:
-        return True
+    """package-lock.json is not what package.json asks for: its root entry has other
+    dependencies (kit:update adds dependencies to package.json only). The files, not their
+    times: a checkout or a copy changes those."""
     wanted = json.loads(package.read_text(encoding="utf-8"))
     locked = json.loads(lock.read_text(encoding="utf-8")).get("packages", {}).get("", {})
-    for group in ("dependencies", "devDependencies"):
-        have = locked.get(group, {})
-        if any(have.get(name) != spec for name, spec in wanted.get(group, {}).items()):
-            return True
-    return False
+    return any(
+        (wanted.get(group) or {}) != (locked.get(group) or {})
+        for group in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+    )
+
+
+def in_ci() -> bool:
+    """CI is set (GitHub Actions and most CI services set CI=true)."""
+    return os.environ.get("CI", "").lower() not in ("", "0", "false")
 
 
 def npm_ready() -> bool:
-    """node_modules as package-lock.json says (npm ci). npm install instead when there is no
-    package-lock.json yet or it is behind package.json; it writes package-lock.json (commit it).
+    """node_modules as package-lock.json says (npm ci). On a dev machine npm install instead when
+    there is no package-lock.json yet or it is behind package.json; it writes package-lock.json
+    (commit it). In CI the lock is used as committed: npm ci, and a failure when it does not
+    match package.json, so CI and releases never build with dependencies that are not committed.
     Returns whether package-lock.json changed."""
     lock, installed = Path("package-lock.json"), Path("node_modules/.package-lock.json")
     before = lock.read_bytes() if lock.is_file() else None
-    if before is None or npm_lock_stale(Path("package.json"), lock):
+    stale = before is None or npm_lock_stale(Path("package.json"), lock)
+    if stale and in_ci():
+        if before is None:
+            raise TaskError(
+                "no package-lock.json: run `mise run frontend:build` on your machine and commit "
+                "package-lock.json"
+            )
+        raise TaskError(
+            "package-lock.json does not match package.json (CI installs only what is committed): "
+            "run `mise run frontend:build` on your machine and commit package-lock.json"
+        )
+    if stale:
         run("npm", "install", *NPM_QUIET)
     elif not installed.is_file() or lock.stat().st_mtime > installed.stat().st_mtime:
+        # not installed, or before the lock changed (a pull, a checkout); npm ci leaves
+        # node_modules newer, so the next task in the same run does not install again
         run("npm", "ci", *NPM_QUIET)
     changed = (lock.read_bytes() if lock.is_file() else None) != before
     if changed:
@@ -409,19 +429,18 @@ def _kit_import(*modules: str) -> str:
 
 FEATURE_USES = {
     "panel": _kit_import("panel"),
+    "websocket": _kit_import("websocket"),
+    "actions": _kit_import("services"),
     "database": _kit_import("database", "sqlite", "backup"),
     "grants": _kit_import("access"),
     "assist": _kit_import("llm"),
     "entities": _kit_import("entity", "renames"),
     "http": _kit_import("http"),
+    "connection": _kit_import("connection", "coordinator"),
     "cards": _kit_import("cards", "frontend") + r"|from\s+\S*kit/kit-card",
     "dev": r"(from|import)\s+(devha|devenv)\b",
     "next_ha": r"(?!)",
 }
-
-
-# Features merged into another one: kit.toml and the answers may still name them.
-MERGED = {"renames": "entities"}
 
 
 def kit_paths(lock_text: str) -> set[str]:
@@ -452,11 +471,11 @@ def own_files() -> list[Path]:
 
 def features_wanted() -> tuple[list[str], list[str]] | None:
     """kit.toml's features, and the ones the kit has now (.copier-answers.yml); None without
-    kit.toml (a component from before features: the update writes it)."""
+    kit.toml."""
     if not Path("kit.toml").is_file():
         return None
     wanted = tomllib.loads(Path("kit.toml").read_text(encoding="utf-8")).get("features", [])
-    wanted = sorted({MERGED.get(f, f) for f in wanted})
+    wanted = sorted(set(wanted))
     unknown = sorted(set(wanted) - set(FEATURE_USES))
     if unknown:
         raise TaskError(f"unknown features in kit.toml: {unknown} (see FEATURE_USES)")
@@ -466,9 +485,7 @@ def features_wanted() -> tuple[list[str], list[str]] | None:
     for line in block.splitlines()[1:]:
         if not line.startswith("- "):
             break
-        now.append(MERGED.get(line[2:].strip(), line[2:].strip()))
-    if "\nfeatures:" not in answers:  # from before features: it had them all
-        now = [f for f in FEATURE_USES if f != "panel" or "\npanel: true" in answers]
+        now.append(line[2:].strip())
     return sorted(wanted), sorted(now)
 
 
@@ -542,21 +559,28 @@ def kit_update(args: list[str]) -> int:
         if line[:2].strip() == "D" and path not in kit:
             subprocess.run(["git", "checkout", "--", path], check=True)
             print(f"kept {path} (the component's own; copier removed it)")
+    settings_after_update()
     for feature, files in unused_features().items():
         print(
             f"warning: the component does not use the {feature} feature's kit files "
             f"({', '.join(files)}); delete them by hand if it never will",
             file=sys.stderr,
         )
-    if Path("tools/tasks.toml").is_file():
-        print(
-            "warning: mise no longer reads tools/tasks.toml: turn each entry into a file task in "
-            "tools/tasks/ (see tools/README.md)",
-            file=sys.stderr,
-        )
     print()
     run("git", "status", "--short")
     return 0
+
+
+def settings_after_update() -> None:
+    """manifest.json and hacs.json are the component's (copier writes them once): add what the
+    kit's files now need there (dependencies, hacs.json's zip release), key by key, and warn
+    about what it cannot add (tests/kit/test_kit.py fails on it too)."""
+    import kitlock  # next to this file
+
+    for change in kitlock.complete_settings(Path.cwd(), domain()):
+        print(change)
+    for problem in kitlock.setting_problems(Path.cwd(), domain()):
+        print(f"warning: {problem}", file=sys.stderr)
 
 
 def unused_features() -> dict[str, list[str]]:
@@ -590,7 +614,7 @@ def kit_ha(args: list[str]) -> int:
 
 @task("release")
 def release(args: list[str]) -> int:
-    """VERSION|patch|minor|major|beta|rc|final [--dry-run] [--yes]"""
+    """VERSION|patch|minor|major|beta|rc|final [--dry-run] [--yes] [--branch]"""
     run("uv", "run", "python", SCRIPTS / "release.py", *args)
     return 0
 

@@ -85,7 +85,9 @@ describe("the kit's Home Assistant elements", () => {
     expect(customElements.get("ha-select")).toBe(HaSelect);
   });
 
-  it("have the properties Home Assistant's source declares", async () => {
+  // That each copy declares the properties Home Assistant's file does is the kit's
+  // tools/ha_elements.py's check (it reads Home Assistant's source); here: the declarations work.
+  it("have the properties their copied files declare", async () => {
     let count = 0;
     for (const file of files) {
       const tag = `ha-${file.slice(0, -3)}`;

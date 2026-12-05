@@ -343,6 +343,9 @@
     },
     "invalid_grant": {
       "message": "Neveljavna pravica: {error}"
+    },
+    "store_too_new": {
+      "message": "{name} je shranila novejša izdaja integracije (različica {version}): znova namestite to izdajo ali obnovite varnostno kopijo."
     }
   }
 }

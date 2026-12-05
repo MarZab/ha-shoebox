@@ -44,6 +44,35 @@ describe("element names in plain CSS strings", () => {
     expect(find(code)).toEqual([]);
   });
 
+  it("finds descendant selectors and a { on the next line", () => {
+    const code = [
+      'const a = unsafeCSS("wa-input .footer { gap: 0 }");',
+      'const b = "wa-select\\n{ color: red }";',
+      "const c = `ha-button span, wa-input [slot=x] {}`;",
+      "const d = `",
+      "  wa-input",
+      "  { color: red }",
+      "`;",
+    ].join("\n");
+    expect(find(code)).toEqual([
+      { name: "wa-input", line: 1 },
+      { name: "wa-select", line: 2 },
+      { name: "ha-button", line: 3 },
+      { name: "wa-input", line: 3 },
+      { name: "wa-input", line: 5 },
+    ]);
+  });
+
+  it("leaves prose", () => {
+    expect(find('const t = "Click the wa-button to save.";')).toEqual([]);
+    expect(find('const t = "wa-select is a field: pick one";')).toEqual([]);
+  });
+
+  it("reads past regular expressions", () => {
+    const code = 'const r = a / b / c, s = /"/.test(x) ? "wa-input {}" : "";';
+    expect(find(code)).toEqual([{ name: "wa-input", line: 1 }]);
+  });
+
   it("reads template literals with ${...} parts", () => {
     const code = "const a = `x ${f(\"wa-input {}\")} y`;\nconst b = `wa-select {`;";
     expect(stringLiterals(code).map((s) => s.text)).toEqual(["x ", "wa-input {}", " y", "wa-select {"]);

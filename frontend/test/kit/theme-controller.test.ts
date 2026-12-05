@@ -19,6 +19,7 @@ const someDark = Object.keys(HA_THEME_DARK).find((k) => k.startsWith("--wa-color
 
 afterEach(() => {
   document.body.replaceChildren();
+  document.documentElement.removeAttribute("style");
   forgetTheme();
   vi.restoreAllMocks();
 });
@@ -33,17 +34,26 @@ async function card(parent: HTMLElement, dark = false): Promise<KitThemeCard> {
 
 describe("ThemeController", () => {
   it("sets what the page lacks, and leaves what it has", async () => {
-    const page = document.body.appendChild(document.createElement("div"));
-    page.style.setProperty("--ha-color-primary-50", "rebeccapurple");
-    const el = await card(page);
+    document.documentElement.style.setProperty("--ha-color-primary-50", "rebeccapurple");
+    const el = await card(document.body.appendChild(document.createElement("div")));
     expect(el.style.getPropertyValue("--ha-color-primary-50")).toBe("");
     expect(el.style.getPropertyValue(someDark)).toBe(HA_THEME_LIGHT[someDark] ?? "");
+  });
+
+  it("reads what the page lacks from the page, not from the first card's parent", async () => {
+    // the first card's parent has a variable the page lacks; the next card's does not
+    const name = "--ha-color-primary-50";
+    const first = document.body.appendChild(document.createElement("div"));
+    first.style.setProperty(name, "rebeccapurple");
+    await card(first);
+    const el = await card(document.body.appendChild(document.createElement("div")));
+    expect(el.style.getPropertyValue(name)).toBe(HA_THEME_LIGHT[name]);
   });
 
   it("replaces a value no browser can use (Home Assistant 2026.12's dark mode)", async () => {
     const page = document.body.appendChild(document.createElement("div"));
     const name = "--wa-form-control-padding-inline";
-    page.style.setProperty(name, "var(--ha-space-3)@layer wa-utilities{@supports (x) {}}");
+    document.documentElement.style.setProperty(name, "var(--ha-space-3)@layer wa-utilities{@supports (x) {}}");
     const el = await card(page, true);
     expect(el.style.getPropertyValue(name)).toBe(HA_THEME_DARK[name] ?? HA_THEME_LIGHT[name]);
     expect(el.style.getPropertyValue(name)).not.toBe("");

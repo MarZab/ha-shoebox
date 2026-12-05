@@ -3,5 +3,6 @@
   "homeassistant": "2026.12.0",
   "render_readme": true,
   "zip_release": true,
-  "filename": "shoebox.zip"
+  "filename": "shoebox.zip",
+  "hide_default_branch": true
 }

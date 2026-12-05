@@ -9,16 +9,22 @@ Home Assistant asks first, then calls async_remove_entry).
             kept=[hass.config.path(DOMAIN, "my.db")],      # the person's records
         )
 
-Removed, for the deleted entry: `entry_stores` (Store keys, "<domain>." and more) and
-`entry_folders` (inside .cache/<domain>/). When it was the domain's last entry also: the folder
-.cache/<domain>/ (caches and the frontend's copies; backups leave .cache out anyway), `stores`,
-and what the kit's own modules registered (the grants, access.py).
+Removed, for the deleted entry: `entry_stores` (Store keys, "<domain>." and more, or the
+integration's Store objects) and `entry_folders` (inside .cache/<domain>/). When it was the
+domain's last entry (ignored discoveries do not count) also: the folder .cache/<domain>/ (caches
+and the frontend's copies; backups leave .cache out anyway), `stores`, and what the kit's own
+modules registered (the grants, access.py).
+
+A Store the integration saves with async_delay_save is given as that Store object, not its key:
+removing it through the same object drops the save still waiting. Given as a key, that save (or
+Home Assistant's final write at shutdown) writes the file again after it was removed.
 
 Kept: everything else. The paths in `kept` (a database, files the person made) are logged as
-kept, with where they are: people delete and add an integration again to fix a problem, and
-must not lose their records doing it. Nothing outside .storage/<domain>.* and .cache/<domain>/
-is ever removed (anything else raises ValueError), and nothing a running page still uses
-(in_use: the frontend version served in this run).
+kept, with where they are, and never removed, even inside .cache/<domain>/: people delete and
+add an integration again to fix a problem, and must not lose their records doing it. Nothing
+outside .storage/<domain>.* and .cache/<domain>/ is ever removed (anything else, a key with
+"/", "\\" or "..", raises ValueError), and nothing a running page still uses (in_use: the
+frontend version served in this run).
 """
 
 from __future__ import annotations
@@ -59,8 +65,17 @@ def in_use(hass: HomeAssistant, path: Path) -> None:
 
 
 def _check_store(domain: str, key: str) -> None:
-    if not key.startswith(f"{domain}."):
+    if not key.startswith(f"{domain}.") or any(bad in key for bad in ("/", "\\", "..")):
         raise ValueError(f"{key}: not a store of {domain} ({domain}.<name>)")
+
+
+def _store(hass: HomeAssistant, domain: str, store: str | Store[Any]) -> Store[Any]:
+    """The Store to remove: the integration's own (its pending save goes too), or one for a key."""
+    if isinstance(store, Store):
+        _check_store(domain, store.key)
+        return store
+    _check_store(domain, store)
+    return Store[Any](hass, 1, store)
 
 
 def _check_folder(cache: Path, folder: Path) -> Path:
@@ -68,6 +83,10 @@ def _check_folder(cache: Path, folder: Path) -> Path:
     if not resolved.is_relative_to(cache.resolve()) or resolved == cache.resolve():
         raise ValueError(f"{folder}: not a folder inside {cache}")
     return resolved
+
+
+def _resolved(paths: Iterable[str | Path]) -> set[Path]:
+    return {Path(p).resolve() for p in paths}
 
 
 def _remove_folder(folder: Path, keep: set[Path]) -> None:
@@ -95,9 +114,9 @@ async def async_remove_data(
     hass: HomeAssistant,
     entry: ConfigEntry,
     *,
-    entry_stores: Iterable[str] = (),
+    entry_stores: Iterable[str | Store[Any]] = (),
     entry_folders: Iterable[Path] = (),
-    stores: Iterable[str] = (),
+    stores: Iterable[str | Store[Any]] = (),
     kept: Iterable[str | Path] = (),
 ) -> None:
     """Remove what the deleted entry, or the domain's last entry, leaves behind (the module's
@@ -105,17 +124,17 @@ async def async_remove_data(
     domain = entry.domain
     cache = cache_folder(hass, domain)
     folders = [_check_folder(cache, Path(f)) for f in entry_folders]
-    entry_keys, keys = list(entry_stores), list(stores)
-    for key in [*entry_keys, *keys]:
-        _check_store(domain, key)
-    last = not hass.config_entries.async_entries(domain)
+    entry_removed = [_store(hass, domain, s) for s in entry_stores]
+    removed = [_store(hass, domain, s) for s in stores]
+    last = not hass.config_entries.async_entries(domain, include_ignore=False)
     if last:
         folders.append(cache)
-        entry_keys += keys
-    keep = {p.resolve() for p in hass.data.get(_IN_USE, set())}
+        entry_removed += removed
+    kept = list(kept)
+    keep = await hass.async_add_executor_job(_resolved, [*hass.data.get(_IN_USE, set()), *kept])
 
-    for key in entry_keys:
-        await Store[Any](hass, 1, key).async_remove()
+    for store in entry_removed:
+        await store.async_remove()
     for folder in folders:
         await hass.async_add_executor_job(_remove_folder, folder, keep)
     if last:
