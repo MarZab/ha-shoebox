@@ -24,9 +24,9 @@ Tasks are files in `tools/kit/` (the kit's) and `tools/tasks/` (Shoebox's own); 
 
 | Task | Does |
 |------|------|
-| `check` | ruff, ruff format check, mypy strict, the panel build, pytest with coverage, the frontend kit's tests |
+| `check` | ruff, ruff format check, mypy strict, the panel's types, build and tests, pytest with coverage |
 | `test` | the panel build, then pytest (`mise run test -- -k rotation`) |
-| `frontend:build` | the panel into `custom_components/shoebox/frontend/` (not in Git): `frontend/public/` copied as it is |
+| `frontend:build` | the panel into `custom_components/shoebox/frontend/` (not in Git), built with Vite from `frontend/src/` |
 | `frontend:test`, `frontend:type` | Vitest and TypeScript for `frontend/` |
 | `dev:install` | the panel build, the local Home Assistant restarted with it, and Shoebox added there |
 | `lint`, `format`, `type` | ruff check, ruff fix and format, mypy |
@@ -79,8 +79,9 @@ The panel screenshot in the README shows real photos: `uv run python tools/scrip
 | Path | |
 |------|---|
 | `custom_components/shoebox/` | the integration (see [architecture](architecture.md)) |
-| `frontend/public/` | the panel (plain ES modules), copied into the integration by `frontend:build` |
-| `frontend/src/kit/`, `frontend/test/kit/` | the kit's frontend code (Lit, TypeScript), for pages moved to TypeScript |
+| `frontend/src/` | the panel (Lit, TypeScript): `shoebox-panel.ts` and its parts in `shoebox/`, built into the integration by `frontend:build` |
+| `frontend/test/shoebox/` | the panel's tests (Vitest) |
+| `frontend/src/kit/`, `frontend/test/kit/` | the kit's frontend code (`KitPanel`, texts, Home Assistant's elements) and its tests |
 | `tests/` | pytest (see [testing](testing.md)) |
 | `docs/` | user and developer documentation |
 | `tools/kit/` | the kit's tasks, their scripts (dev token, install, panel check, release) and the local Home Assistant's compose file |

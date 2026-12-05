@@ -22,7 +22,7 @@ The shipped product is `custom_components/shoebox/`. Everything else is develope
 
 The tasks, the shared code, the dev Home Assistant and which files belong to ha-integration-kit are in [tools/kit/AGENTS.md](tools/kit/AGENTS.md), the kit's instructions; this file wins where they disagree. Shoebox's own: `mise run sandbox` (`tools/tasks/`), the sample media (`tools/dev_env.py`), and the release process in [docs/release.md](docs/release.md).
 
-The panel is plain ES modules in `frontend/public/` (copied as they are by `mise run frontend:build`), not yet on the kit's Lit `KitPanel`.
+The panel is Lit + TypeScript on the kit's `KitPanel`: the entry `frontend/src/shoebox-panel.ts` (the element `shoebox-panel`), its dialogs and helpers in `frontend/src/shoebox/`, its tests in `frontend/test/shoebox/`; `mise run frontend:build` builds it into `custom_components/shoebox/frontend/`.
 
 ## Home Assistant conventions
 
@@ -36,7 +36,7 @@ Follow what core integrations do. When unsure, look at a current core integratio
 - **Entities**: `has_entity_name`, a device per rotation (`DeviceEntryType.SERVICE`), unique ids from the subentry id, translation keys.
 - **I/O**: nothing blocking in the event loop; file and picture work runs in the executor through `Shoebox.run`.
 - **HTTP views**: `requires_auth = True`; admin-only views use `require_admin`. Picture URLs for `<img>` are signed with `async_sign_path`.
-- **Frontend**: `panel_custom` and static paths; Home Assistant's `ha-*` elements and theme variables; every visible text through `frontend/public/i18n.js` in English and Slovenian. The panel is plain ES modules in `frontend/public/`; `mise run frontend:build` copies them into `custom_components/shoebox/frontend/` (not in Git).
+- **Frontend**: `panel_custom` and static paths; the kit's Home Assistant elements (`ha-button`, `ha-dropdown`, ...) and Web Awesome's (`wa-input`, `wa-dialog`, `wa-callout`, ...), as `tools/kit/AGENTS.md` says, and Home Assistant's theme variables; every visible text through `frontend/src/shoebox/i18n.ts` in English and Slovenian. `mise run frontend:build` builds the panel into `custom_components/shoebox/frontend/` (not in Git).
 - **Logging**: `_LOGGER = logging.getLogger(__name__)`, no f-strings in log calls; INFO only for user actions such as uploads.
 
 ## Python
@@ -60,7 +60,7 @@ Testing policy:
 - Never add tests just to raise coverage.
 - If unsure whether a test is worth it, leave it out and mention it in the summary.
 
-Also: no network and no sleeping; a bug fix starts with a failing test. The panel has no unit tests: `mise run dev:panel` and the checklist in docs/development.md.
+Also: no network and no sleeping; a bug fix starts with a failing test. The panel's pure helpers and its main view have Vitest tests in `frontend/test/shoebox/` (`mise run frontend:test`); the rest is checked with `mise run dev:panel` and the checklist in docs/development.md.
 
 ## Backlog
 

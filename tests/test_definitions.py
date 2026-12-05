@@ -13,8 +13,8 @@ from custom_components.shoebox.errors import MESSAGES
 from custom_components.shoebox.services import SERVICES
 
 PACKAGE = Path(__file__).parents[1] / "custom_components/shoebox"
-# The panel's plain JS, copied into the integration by mise run frontend:build
-PANEL = Path(__file__).parents[1] / "frontend/public"
+# The panel's TypeScript, built into the integration by mise run frontend:build
+PANEL = Path(__file__).parents[1] / "frontend/src"
 
 
 def load(name: str) -> Any:
@@ -60,7 +60,7 @@ def test_slovenian_matches_english() -> None:
 
 
 def panel_texts() -> dict[str, dict[str, str]]:
-    source = (PANEL / "i18n.js").read_text()
+    source = (PANEL / "shoebox/i18n.ts").read_text()
     languages = re.findall(r"^  (\w+): \{\n(.*?)^  \},", source, re.M | re.S)
     return {
         lang: dict(re.findall(r'^\s{4}(\w+): "((?:[^"\\]|\\.)*)",', body, re.M))
@@ -85,6 +85,7 @@ def test_panel_texts_exist_in_both_languages() -> None:
                 assert set(re.findall(r"\{(\w+)\}", english)) == set(
                     re.findall(r"\{(\w+)\}", slovene)
                 ), sl_key
-    code = "".join((PANEL / n).read_text() for n in ("shoebox-panel.js", "crop.js"))
+    files = [PANEL / "shoebox-panel.ts", *sorted((PANEL / "shoebox").glob("*.ts"))]
+    code = "".join(f.read_text() for f in files)
     defined = {PLURAL.sub("", k) for k in texts["en"]}
     assert set(re.findall(r"""\bt\(\s*["'](\w+)["']""", code)) <= defined

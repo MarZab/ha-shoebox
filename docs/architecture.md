@@ -21,7 +21,7 @@
 | `_kit/` | From ha-integration-kit: serving and registering the sidebar panel (`panel.py`), WebSocket command helpers | yes |
 | `media_source.py` | Rotations in the media browser | yes |
 | `diagnostics.py` | Diagnostics | yes |
-| `frontend/` | The panel, built from `frontend/public/` in the repository (plain ES modules; `mise run frontend:build` copies them) | |
+| `frontend/` | The panel, built from `frontend/src/` in the repository (Lit and TypeScript on the kit's `KitPanel`; `mise run frontend:build`) | |
 
 The modules that do not import Home Assistant hold the file and picture logic. They are tested directly and fast, and stay that way.
 
@@ -48,7 +48,7 @@ Who asks: the image entity (1280 × 1280, contain), the panel's render view (thu
 
 ### The panel
 
-The panel talks over the WebSocket (`websocket.py`: browse, folders, info, edit) and the file actions. Its `<img>` elements cannot send the Authorization header, so picture URLs point at the render view and are signed for the user's connection (`async_sign_path`, one hour). Uploads go to the upload view as multipart and stream to a hidden temporary file. Downloads use the download view, with a URL the panel signs through Home Assistant's `auth/sign_path`; the video player plays from the same view (Range requests for seeking), signed for four hours because every request while it plays and seeks needs a valid signature: Home Assistant's own media view serves only pictures, video and audio.
+The panel (`frontend/src/shoebox-panel.ts`) lists folders and draws the toolbar; each dialog is an element of its own in `frontend/src/shoebox/` (a name, the delete confirmation and Move in `dialog.ts`, the picture viewer and editor in `viewer.ts` with the crop in `crop.ts`, text and video in `file-dialog.ts`, Preview in `display.ts`), added to the page when it opens. It talks over the WebSocket (`websocket.py`: browse, folders, info, edit) and the file actions. Its `<img>` elements cannot send the Authorization header, so picture URLs point at the render view and are signed for the user's connection (`async_sign_path`, one hour). Uploads go to the upload view as multipart and stream to a hidden temporary file. Downloads use the download view, with a URL the panel signs through Home Assistant's `auth/sign_path`; the video player plays from the same view (Range requests for seeking), signed for four hours because every request while it plays and seeks needs a valid signature: Home Assistant's own media view serves only pictures, video and audio.
 
 ## Storage
 

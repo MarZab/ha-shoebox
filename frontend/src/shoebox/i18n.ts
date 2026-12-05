@@ -1,5 +1,12 @@
-// Texts of the Shoebox panel: English and Slovene, picked by the HA user's language.
-const TEXTS = {
+// Texts of the Shoebox panel: English and Slovene, picked by the Home Assistant user's language
+// (the kit's translator(): plural forms per language, English for what a language lacks).
+// tests/test_definitions.py reads this file: keep one language per "  xx: {" block and one
+// "    key: \"text\"," per line.
+
+import { language, translator, type Translate } from "../kit/index.js";
+import type { HomeAssistant } from "../kit/types.js";
+
+export const TEXTS = {
   en: {
     title: "Shoebox",
     media: "Media",
@@ -192,14 +199,8 @@ const TEXTS = {
   },
 };
 
-export function translator(hass) {
-  const lang = String(hass?.locale?.language || hass?.language || "en").toLowerCase().split(/[-_]/)[0];
-  const texts = TEXTS[lang] || TEXTS.en;
-  const plural = new Intl.PluralRules(TEXTS[lang] ? lang : "en");
-  const text = (key) => texts[key] ?? TEXTS.en[key];
-  return (key, vars = {}) => {
-    // "{count} …" texts have a form per plural category: items_one, items_few, items_other
-    const form = "count" in vars ? text(`${key}_${plural.select(Number(vars.count))}`) ?? text(`${key}_other`) : undefined;
-    return String(form ?? text(key) ?? key).replace(/\{(\w+)\}/g, (_, k) => (k in vars ? vars[k] : `{${k}}`));
-  };
-}
+export type Key = keyof (typeof TEXTS)["en"];
+export type T = Translate<Key>;
+
+/** The panel's texts in the user's language (their profile, else Home Assistant's). */
+export const textsFor = (hass: HomeAssistant | undefined): T => translator(TEXTS, language(hass));
