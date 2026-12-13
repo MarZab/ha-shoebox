@@ -320,6 +320,48 @@
     "file_error": {
       "message": "{error}: {path}"
     },
+    "video_unreadable": {
+      "message": "{name}: videa ni mogoče prebrati ({error})."
+    },
+    "video_too_large": {
+      "message": "{name}: video je prevelik za pripravo (največ {limit} MiB)."
+    },
+    "video_transcode_failed": {
+      "message": "{name}: videa ni bilo mogoče pripraviti ({error})."
+    },
+    "video_invalid_tier": {
+      "message": "Raven videa mora biti ena od: {allowed}."
+    },
+    "video_invalid_size": {
+      "message": "Velikost sličice mora biti pozitivna ({width}x{height})."
+    },
+    "video_no_still_time": {
+      "message": "Ta video ni Live Photo: nima časa mirujoče slike, ki bi ga bilo mogoče nastaviti."
+    },
+    "video_still_layout": {
+      "message": "Metapodatki mirujoče slike v videu niso v obliki, ki bi jo ta urejevalnik lahko varno nastavil, zato je ostal nespremenjen."
+    },
+    "video_still_verify": {
+      "message": "Časa mirujoče slike po zapisu ni bilo mogoče preveriti, zato je video ostal nespremenjen."
+    },
+    "video_no_video": {
+      "message": "Ta datoteka nima videosledi, ki bi jo bilo mogoče zavrteti."
+    },
+    "video_rotate_layout": {
+      "message": "Metapodatki o vrtenju v videu niso v obliki, ki bi jo ta urejevalnik lahko varno nastavil, zato je ostal nespremenjen."
+    },
+    "video_rotate_verify": {
+      "message": "Vrtenja po zapisu ni bilo mogoče preveriti, zato je video ostal nespremenjen."
+    },
+    "video_trim_range": {
+      "message": "Konec obreza mora biti za začetkom."
+    },
+    "video_trim_layout": {
+      "message": "Časovni metapodatki videa niso v obliki, ki bi jo ta urejevalnik lahko varno obrezal, zato je ostal nespremenjen."
+    },
+    "video_trim_verify": {
+      "message": "Obrezane dolžine po zapisu ni bilo mogoče preveriti, zato je video ostal nespremenjen."
+    },
     "crop_sides": {
       "message": "Navedite levo, zgoraj, desno in spodaj ali odstranite obrez."
     },

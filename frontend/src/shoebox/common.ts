@@ -14,6 +14,7 @@ import "../kit/ha/dropdown.js";
 import "../kit/ha/dropdown-item.js";
 import { errorText } from "../kit/index.js";
 import type { HomeAssistant } from "../kit/types.js";
+import type { ShoeboxDialog } from "./dialog.js";
 import type { Item } from "./files.js";
 import type { T } from "./i18n.js";
 
@@ -47,6 +48,8 @@ export interface Host {
   /** An error as a notification. */
   fail(err: unknown): void;
   download(item: Item): Promise<void>;
+  /** Open another dialog (sets its host and shows it). */
+  openDialog(dialog: ShoeboxDialog): void;
   rename(item: Item, after?: (path?: string) => void): void;
   move(item: Item, after?: (to: string) => void): Promise<void>;
   confirmDelete(item: Item, after?: () => void): void;

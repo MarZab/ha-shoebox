@@ -27,7 +27,7 @@ from .const import (
 from .grants import async_first_grants, async_setup_grants, async_shared_beyond_admins
 from .runtime import Shoebox, chosen_folders
 from .services import async_setup_services
-from .views import DeviceImageView, DownloadView, MediaView, RenderView, UploadView
+from .views import DeviceImageView, DownloadView, MediaView, RenderView, UploadView, VideoView
 from .websocket import async_setup_websocket
 
 DATA_FRONTEND_VERSION: HassKey[str] = HassKey(f"{DOMAIN}_frontend_version")
@@ -56,6 +56,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
     async_setup_websocket(hass)
     hass.http.register_view(RenderView())
+    hass.http.register_view(VideoView())
     hass.http.register_view(UploadView())
     hass.http.register_view(DeviceImageView())
     hass.http.register_view(MediaView())

@@ -1,15 +1,13 @@
 // A file that is not a picture: text (the start of it, Markdown formatted when Home Assistant's
 // markdown element is on the page) or a video in the browser's player. Both offer Download.
 
-import { mdiDownloadOutline } from "@mdi/js";
+import { mdiDownloadOutline, mdiImageEditOutline } from "@mdi/js";
 import { css, type CSSResultGroup, html, nothing } from "lit";
 
 import { alertBox, iconButton, messageOf, spinner } from "./common.js";
 import { type DialogWidth, ShoeboxDialog } from "./dialog.js";
 import { decodeStart, DOWNLOAD_URL, type Item, MARKDOWN, rangeSize, sizeText, TEXT_LIMIT } from "./files.js";
-
-// the player's signed URL is used for every Range request while it plays and seeks
-const VIDEO_SIGN_S = 4 * 3600;
+import { ShoeboxVideoEditor } from "./video-editor.js";
 
 interface Text {
   text: string;
@@ -55,7 +53,8 @@ export class ShoeboxFile extends ShoeboxDialog {
   connectedCallback(): void {
     super.connectedCallback();
     if (this._text || this._video || this._problem) return;
-    void (this.kind === "video" ? this._openVideo() : this._openText());
+    if (this.kind === "video") this._openVideo();
+    else void this._openText();
   }
 
   private get _url(): string {
@@ -70,15 +69,13 @@ export class ShoeboxFile extends ShoeboxDialog {
     }
   }
 
-  // A video plays from the download view (Range requests, so it seeks without loading everything).
-  // <video> cannot send the auth header, so the URL is signed; removing the dialog stops playback.
-  private async _openVideo(): Promise<void> {
-    try {
-      const signed = await this.host.hass!.callWS<{ path: string }>({ type: "auth/sign_path", path: this._url, expires: VIDEO_SIGN_S });
-      this._video = signed.path;
-    } catch (err) {
-      this._problem = messageOf(err);
-    }
+  // A video plays from its transcoded tier (a bounded H.264/MP4, never the raw file), served with
+  // Range requests so it seeks without loading everything. The server already signed the URL (a
+  // <video> cannot send the auth header) and versioned it by the file's mtime; removing the dialog
+  // stops playback.
+  private _openVideo(): void {
+    if (this.item.video) this._video = this.item.video;
+    else this._problem = this.host.t("video_unplayable");
   }
 
   // The start of a file through the download view, as Home Assistant's frontend reads files:
@@ -106,8 +103,16 @@ export class ShoeboxFile extends ShoeboxDialog {
   }
 
   protected renderHeaderActions(): unknown {
-    return iconButton({ path: mdiDownloadOutline, label: this.host.t("download"), slot: "header-actions", v: "download",
-      onClick: () => void this.host.download(this.item) });
+    const t = this.host.t;
+    // Edit video: lossless rotate, trim, and a Live Photo's hero frame, for a video the user may
+    // change. The dialog shows each edit the clip supports (the hero only on a Live Photo).
+    const editVideo =
+      this.kind === "video" && this.item.write === true
+        ? iconButton({ path: mdiImageEditOutline, label: t("edit_video"), slot: "header-actions", v: "edit-video",
+            onClick: () => this.host.openDialog(ShoeboxVideoEditor.create(this.item)) })
+        : nothing;
+    return html`${editVideo}${iconButton({ path: mdiDownloadOutline, label: t("download"), slot: "header-actions", v: "download",
+      onClick: () => void this.host.download(this.item) })}`;
   }
 
   protected renderBody(): unknown {

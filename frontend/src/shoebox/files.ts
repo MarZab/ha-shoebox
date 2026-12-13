@@ -7,12 +7,15 @@ export interface Item {
   /** "local/Family/beach.jpg": the media folder's ID, then the path inside it. */
   path: string;
   name: string;
-  type: "folder" | "image" | "file";
+  type: "folder" | "image" | "video" | "file";
   size?: number;
   /** Seconds since the epoch. */
   modified?: number;
-  /** A signed thumbnail URL (pictures). */
+  /** A signed thumbnail URL (a picture, or a video's poster still). */
   thumb?: string;
+  /** A signed URL that plays a video at a transcoded tier (a bounded H.264/MP4, never the raw
+   * file); set on video items only. The server versions it by the file's mtime. */
+  video?: string;
   /** The user may rename, move, delete or edit it (their grants; the server checks again). */
   write?: boolean;
 }
@@ -67,15 +70,9 @@ export const sizeText = (n: number): string =>
 // other files open as text; one that is not text says so (checked when it opens, on its first bytes)
 export const previewable = (it: Item): boolean => it.type === "file" && !VIDEO.test(it.name) && !AUDIO.test(it.name);
 
-// A video opens when this browser says it may play its type ("maybe" is the usual answer, as the
-// codecs inside are unknown); a file it then cannot decode shows a message in the player.
-const canPlay: Record<string, boolean> = {};
-export const playable = (it: Item): boolean => {
-  const ext = it.type === "file" && VIDEO.test(it.name) ? (it.name.split(".").pop() ?? "").toLowerCase() : "";
-  if (!ext) return false;
-  canPlay[ext] ??= document.createElement("video").canPlayType(VIDEO_TYPES[ext]) !== "";
-  return canPlay[ext];
-};
+// A video (the server's own classification) plays from its transcoded tier, which is always an
+// H.264/MP4 the browser decodes; the file it then cannot decode shows a message in the player.
+export const playable = (it: Item): boolean => it.type === "video" && Boolean(it.video);
 
 export type View = "auto" | "grid" | "list";
 export const VIEWS: View[] = ["auto", "grid", "list"];
@@ -97,9 +94,9 @@ export const storeView = (v: View): void => {
   }
 };
 
-/** auto: a grid where there are pictures to see, a list for documents and folders. */
+/** auto: a grid where there are pictures or videos to see, a list for documents and folders. */
 export const shownView = (view: View, items: Item[]): "grid" | "list" =>
-  view === "auto" ? (items.some((i) => i.type === "image") ? "grid" : "list") : view;
+  view === "auto" ? (items.some((i) => i.type === "image" || i.type === "video") ? "grid" : "list") : view;
 
 /** The folder a panel address names: <prefix>/folder/local/Family ("" for the top level, also
  * for a malformed address). */

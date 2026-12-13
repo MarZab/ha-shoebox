@@ -148,8 +148,11 @@ async def test_a_device_can_use_the_entitys_token(
         (URL, None, {}, 403),
         (URL, "morning", {}, 403),  # another rotation's token opens only that rotation
         (URL, None, {"Authorization": "Bearer wrong"}, 401),  # a wrong login: counted
-        ("/api/shoebox/image/image.missing", "evening", {}, 401),  # does not tell what exists
-        ("/api/shoebox/image/sun.sun", None, {}, 401),
+        # an entity that is not ours is a 403 for an anonymous request (the kit's http feature
+        # never answers a logged-in or anonymous refusal with a 401: not a failed login), and it
+        # tells nothing about what exists
+        ("/api/shoebox/image/image.missing", "evening", {}, 403),
+        ("/api/shoebox/image/sun.sun", None, {}, 403),
     ],
 )
 async def test_token_refusals(

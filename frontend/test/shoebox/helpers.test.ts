@@ -7,6 +7,7 @@ import { cropToSave, dragTo, fitAspect, keyStep, rotateBox, startDrag } from "..
 import { changeKnobs, deviceParams, initialKnobs, paramText, renderQuery } from "../../src/shoebox/display-params.js";
 import { decodeStart, folderOfRoute, type Item, moveAllowed, rangeSize, routeOf, shownPath, shownView, sizeText } from "../../src/shoebox/files.js";
 import { textsFor } from "../../src/shoebox/i18n.js";
+import { moveHandle, nearestHandle } from "../../src/shoebox/video-math.js";
 import type { Box } from "../../src/shoebox/files.js";
 import { fakeHass } from "../kit/fake-hass.js";
 
@@ -133,5 +134,22 @@ describe("texts", () => {
     expect(sl("delete_title", { name: "a.jpg" })).toBe("Izbrišem a.jpg?");
     const de = textsFor(fakeHass({}, { language: "de" }));
     expect(de("items", { count: 1 })).toBe("1 item");
+  });
+});
+
+describe("the trim range maths", () => {
+  // start = 1, end = 3 on a 4 s clip
+  it.each<[number, "start" | "end"]>([
+    [0.5, "start"], // nearer the start handle
+    [2.6, "end"], // nearer the end handle
+    [2, "start"], // a tie goes to start
+  ])("a grab at %j s takes the %s handle", (at, which) => expect(nearestHandle(at, 1, 3)).toBe(which));
+
+  it("moves a handle, clamped inside the clip and kept apart from the other", () => {
+    expect(moveHandle("start", 2.5, 1, 3, 4)).toEqual([2.5, 3]); // free move
+    expect(moveHandle("start", 5, 1, 3, 4)).toEqual([2.9, 3]); // not past end − gap
+    expect(moveHandle("start", -1, 1, 3, 4)).toEqual([0, 3]); // not before 0
+    expect(moveHandle("end", 0, 1, 3, 4)).toEqual([1, 1.1]); // not before start + gap
+    expect(moveHandle("end", 10, 1, 3, 4)).toEqual([1, 4]); // not past the duration
   });
 });
