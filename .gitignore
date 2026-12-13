@@ -22,3 +22,5 @@ node_modules/
 .idea/
 .vscode/
 .DS_Store
+# real-device media for manual validation (e.g. iPhone Live Photos), never committed
+/samples/
