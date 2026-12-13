@@ -390,6 +390,9 @@ async def test_grants_in_the_panel(
     assert (await ws("info", path="local/Family/f.jpg"))["path"] == "local/Family/f.jpg"
     assert await ws("edit", path="local/Family/f.jpg", crop=None) == "not_allowed"
     assert (await ws("edit", path="local/Kids/k.jpg", crop=None))["path"] == "local/Kids/k.jpg"
+    # the video editors need change too: refused on a read-only folder before the file is touched
+    assert await ws("video-rotate", path="local/Family/f.jpg", turns=1) == "not_allowed"
+    assert await ws("video-trim", path="local/Family/f.jpg", start=0, end=1) == "not_allowed"
     assert (await ws("folders"))["folders"] == ["local/Kids", "local/Kids/sub"]
     found = await ws("search", path="", query="jpg")
     assert [i["path"] for i in found["items"]] == ["local/Family/f.jpg", "local/Kids/k.jpg"]

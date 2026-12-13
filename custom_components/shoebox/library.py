@@ -107,7 +107,7 @@ class Library:
         # as walk: no hidden names, no links on the way (the real path is the one given)
         if self.relative(real) != path or any(p.startswith(".") for p in path.split("/")):
             return False
-        entry = Entry(path, "image" if media.is_image(path) else "file", 0, 0)
+        entry = Entry(path, media.kind(path), 0, 0)
         return bool(media.select_pictures([entry], patterns))
 
     def search(

@@ -24,12 +24,48 @@ from .errors import MediaError
 IMAGE_SUFFIXES: Final = frozenset(
     {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif", ".gif", ".bmp", ".tif", ".tiff"}
 )
-type EntryType = Literal["image", "file", "folder"]
-TYPES: Final = ("all", "image", "file", "folder")
+# Files the panel lists as videos: a poster thumbnail and a transcoded tier to play (video.py on
+# the kit's video feature). ffmpeg reads them all; the still/metadata half only parses MP4 and
+# QuickTime, so a format it does not parse falls back to a midpoint poster, which is fine.
+VIDEO_SUFFIXES: Final = frozenset(
+    {
+        ".mov",
+        ".mp4",
+        ".m4v",
+        ".webm",
+        ".mkv",
+        ".avi",
+        ".3gp",
+        ".3g2",
+        ".mpg",
+        ".mpeg",
+        ".m2ts",
+        ".mts",
+        ".ts",
+        ".ogv",
+        ".wmv",
+        ".flv",
+    }
+)
+type EntryType = Literal["image", "video", "file", "folder"]
+TYPES: Final = ("all", "image", "video", "file", "folder")
 
 
 def is_image(name: str) -> bool:
     return Path(name).suffix.lower() in IMAGE_SUFFIXES
+
+
+def is_video(name: str) -> bool:
+    return Path(name).suffix.lower() in VIDEO_SUFFIXES
+
+
+def kind(name: str) -> EntryType:
+    """A file's entry type from its name: a picture, a video, else a plain file."""
+    if is_image(name):
+        return "image"
+    if is_video(name):
+        return "video"
+    return "file"
 
 
 # ---------------------------------------------------------------- paths
@@ -120,7 +156,7 @@ def _entry(rel: str, full: str, is_dir: bool) -> Entry | None:
         return None
     if is_dir:
         return Entry(rel, "folder", 0, st.st_mtime)
-    return Entry(rel, "image" if is_image(rel) else "file", st.st_size, st.st_mtime)
+    return Entry(rel, kind(rel), st.st_size, st.st_mtime)
 
 
 def walk(root: Path) -> list[Entry]:
@@ -242,16 +278,19 @@ def select(entries: Iterable[Entry], pattern: str, type_: str = "all") -> list[E
 
 
 def select_pictures(entries: Sequence[Entry], patterns: Sequence[str]) -> list[str]:
-    """The pictures any pattern selects, minus those a pattern starting with "!" selects.
+    """The rotation items any pattern selects, minus those a pattern starting with "!" selects.
 
-    Sorted by path, without duplicates. Only "!" patterns select nothing.
+    A rotation item is a picture or a video (a Live Photo or any clip): a video rides the rotation
+    as a still (its poster) with extra motion/MP4 options on the same image endpoint, so it is "just
+    an image in the rotation". Plain files (text, audio) are never members. Sorted by path, without
+    duplicates. Only "!" patterns select nothing.
     """
     include = [_finder(p) for p in patterns if not p.startswith("!")]
     exclude = [_finder(p[1:]) for p in patterns if p.startswith("!")]
     return [
         e.path
         for e in entries
-        if e.type == "image"
+        if e.type in ("image", "video")
         and any(find(e.path) for find in include)
         and not any(find(e.path) for find in exclude)
     ]

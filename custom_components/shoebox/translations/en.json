@@ -320,6 +320,48 @@
     "file_error": {
       "message": "{error}: {path}"
     },
+    "video_unreadable": {
+      "message": "{name}: cannot read the video ({error})."
+    },
+    "video_too_large": {
+      "message": "{name}: the video is too large to prepare (at most {limit} MiB)."
+    },
+    "video_transcode_failed": {
+      "message": "{name}: could not prepare the video ({error})."
+    },
+    "video_invalid_tier": {
+      "message": "The video tier must be one of: {allowed}."
+    },
+    "video_invalid_size": {
+      "message": "The poster size must be positive ({width}x{height})."
+    },
+    "video_no_still_time": {
+      "message": "This video is not a Live Photo: it has no still-image time to set."
+    },
+    "video_still_layout": {
+      "message": "The video's still-image metadata is not in a layout this editor can set safely, so it was left unchanged."
+    },
+    "video_still_verify": {
+      "message": "The still-image time could not be verified after writing, so the video was left unchanged."
+    },
+    "video_no_video": {
+      "message": "This file has no video track to rotate."
+    },
+    "video_rotate_layout": {
+      "message": "The video's rotation metadata is not in a layout this editor can set safely, so it was left unchanged."
+    },
+    "video_rotate_verify": {
+      "message": "The rotation could not be verified after writing, so the video was left unchanged."
+    },
+    "video_trim_range": {
+      "message": "The trim end must be after the start."
+    },
+    "video_trim_layout": {
+      "message": "The video's timing metadata is not in a layout this editor can trim safely, so it was left unchanged."
+    },
+    "video_trim_verify": {
+      "message": "The trimmed length could not be verified after writing, so the video was left unchanged."
+    },
     "crop_sides": {
       "message": "Give left, top, right and bottom, or clear the crop."
     },

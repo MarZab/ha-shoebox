@@ -1,5 +1,5 @@
 # Answers to ha-integration-kit; `mise run kit:update` reads them. Do not edit by hand.
-_commit: v2026.12.0.4
+_commit: v2026.12.2.1
 _src_path: gh:MarZab/ha-integration-kit
 codeowner: MarZab
 description: Media manager and picture organizer for Home Assistant
@@ -8,6 +8,9 @@ domain: shoebox
 features:
 - actions
 - grants
+- http
+- imaging
+- video
 - dev
 - next_ha
 frontend_version: '20261125.4'

@@ -8,23 +8,31 @@ connection, because an <img> cannot send the Authorization header.
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from datetime import timedelta
 from functools import partial
-import time
+import os
 from typing import Any, Final
 
 from homeassistant.components import websocket_api
-from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.util.hass_dict import HassKey
 import probatio as vol
 from yarl import URL
 
 from . import imaging, media
 from ._kit.access import LEVELS, Who, who_of_connection
+from ._kit.http import signed_url
+from ._kit.video import VideoError
 from ._kit.websocket import async_register, command
-from .const import PANEL_URL_LIFETIME_S, RENDER_URL
+from .const import (
+    PANEL_URL_LIFETIME_S,
+    PANEL_VIDEO_LIFETIME_S,
+    RENDER_URL,
+    VIDEO_FILMSTRIP_COUNT,
+    VIDEO_FILMSTRIP_SIZE,
+    VIDEO_PLAY_TIER,
+    VIDEO_STILL_PREVIEW_SIZE,
+    VIDEO_URL,
+)
 from .errors import ShoeboxError
 from .grants import (
     CHANGE,
@@ -48,13 +56,6 @@ SEARCH_LIMIT: Final = 100  # as in Home Assistant's media search
 type _Message = dict[str, Any]
 
 
-# Signed thumbnail URLs per user, reused for half their lifetime: a new signature is a new URL,
-# and the browser would download every thumbnail again on each listing. The panel lists again
-# before they expire.
-_SIGNED: Final[HassKey[OrderedDict[tuple[str, str], tuple[str, float]]]] = HassKey("shoebox_signed")
-_SIGNED_MAX: Final = 20_000
-
-
 def picture_url(
     hass: HomeAssistant,
     path: str,
@@ -63,8 +64,10 @@ def picture_url(
     crop: bool = True,
     version: float | None = None,
 ) -> str:
-    """A signed render URL. With `version` (the file's mtime, so an edit changes the URL) it is
-    the same URL for the same user until half its lifetime is over."""
+    """A render URL signed for the connection being answered (an <img> cannot send the
+    Authorization header). The kit's `signed_url` gives the same URL to the same login until half
+    its lifetime is over, so the browser's cache keeps working and it does not download every
+    thumbnail again on each listing. With `version` (the file's mtime) an edit is a new URL."""
     width, height, fit = size
     query = {"path": path, "size": f"{width}x{height}", "fit": fit}
     if not crop:
@@ -72,22 +75,26 @@ def picture_url(
     if version is not None:
         query["v"] = f"{version:.3f}"
     url = str(URL(RENDER_URL).with_query(query))
-    lifetime = timedelta(seconds=PANEL_URL_LIFETIME_S)
-    connection = websocket_api.current_connection.get()
-    user = connection.refresh_token_id if connection else None
-    if version is None or not user:
-        return async_sign_path(hass, url, lifetime)
-    signed = hass.data.setdefault(_SIGNED, OrderedDict())
-    now = time.monotonic()
-    hit = signed.get((user, url))
-    if hit and now - hit[1] < PANEL_URL_LIFETIME_S / 2:
-        signed.move_to_end((user, url))
-        return hit[0]
-    signed[(user, url)] = (async_sign_path(hass, url, lifetime), now)
-    signed.move_to_end((user, url))
-    while len(signed) > _SIGNED_MAX:
-        signed.popitem(last=False)
-    return signed[(user, url)][0]
+    return signed_url(hass, url, lifetime=timedelta(seconds=PANEL_URL_LIFETIME_S))
+
+
+def video_url(
+    hass: HomeAssistant,
+    path: str,
+    query: dict[str, str],
+    *,
+    version: float | None = None,
+    lifetime_s: int = PANEL_URL_LIFETIME_S,
+) -> str:
+    """A video view URL (a poster or a play tier) signed for the connection being answered, as
+    picture_url does. A ``<video>`` and an ``<img>`` cannot send the Authorization header. With
+    `version` (the file's mtime) a re-encode of a changed file is a new URL. A play tier lives
+    longer than a thumbnail: the browser reuses its URL for every Range request while it plays."""
+    q = {"path": path, **query}
+    if version is not None:
+        q["v"] = f"{version:.3f}"
+    url = str(URL(VIDEO_URL).with_query(q))
+    return signed_url(hass, url, lifetime=timedelta(seconds=lifetime_s))
 
 
 def _item(hass: HomeAssistant, entry: media.Entry, write: bool) -> dict[str, Any]:
@@ -95,6 +102,15 @@ def _item(hass: HomeAssistant, entry: media.Entry, write: bool) -> dict[str, Any
     item: dict[str, Any] = dict(entry.as_dict()) | {"name": entry.name, "write": write}
     if entry.type == "image":
         item["thumb"] = picture_url(hass, entry.path, THUMB, version=entry.modified)
+    elif entry.type == "video":
+        item["thumb"] = video_url(hass, entry.path, {"poster": "1"}, version=entry.modified)
+        item["video"] = video_url(
+            hass,
+            entry.path,
+            {"tier": VIDEO_PLAY_TIER},
+            version=entry.modified,
+            lifetime_s=PANEL_VIDEO_LIFETIME_S,
+        )
     return item
 
 
@@ -227,6 +243,178 @@ async def ws_edit(
     connection.send_result(msg["id"], await _info(hass, box, path))
 
 
+async def _modified(box: Shoebox, path: str) -> float:
+    """The file's modification time (seconds), the version folded into its signed URLs."""
+    real = await box.run(box.library.resolve_file, path)
+    return await box.run(os.path.getmtime, real)
+
+
+def _filmstrip(hass: HomeAssistant, path: str, version: float) -> list[str]:
+    """The signed filmstrip-frame URLs (the kit's motion in count mode, served one frame each): the
+    time axis of the editor. ``full=1`` spans the clip's full media length (ignoring the edit list),
+    so a trimmed clip shows its whole range and the trim can be widened again. Geometry is not
+    baked."""
+    width, height = VIDEO_FILMSTRIP_SIZE
+    return [
+        video_url(
+            hass,
+            path,
+            {
+                "strip": "1",
+                "full": "1",
+                "count": str(VIDEO_FILMSTRIP_COUNT),
+                "i": str(i),
+                "size": f"{width}x{height}",
+            },
+            version=version,
+        )
+        for i in range(VIDEO_FILMSTRIP_COUNT)
+    ]
+
+
+async def _poster_url(hass: HomeAssistant, box: Shoebox, path: str, at: float) -> str:
+    """A signed poster URL for the frame at ``at`` seconds, versioned by the file's current mtime so
+    it refreshes after an edit."""
+    width, height = VIDEO_STILL_PREVIEW_SIZE
+    return video_url(
+        hass,
+        path,
+        {"poster": "1", "at": f"{at:.3f}", "size": f"{width}x{height}"},
+        version=await _modified(box, path),
+    )
+
+
+@command({vol.Required("type"): "shoebox/video-stills", vol.Required("path"): str})
+async def ws_video_stills(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
+) -> None:
+    """What the video editor needs to open: the clip's played duration, its full media length and
+    current trim window (so a trimmed clip can be widened again), its still-image time (or null),
+    and the filmstrip of signed frame URLs across the full length. Needs see on the file."""
+    box = loaded_shoebox(hass)
+    path = await box.canonical(msg["path"])
+    grants_of(hass).require(who_of_connection(connection), SEE, item_resource(path))
+    duration, still = await box.video_meta(path)
+    try:
+        full, start, end = await box.media_window(path)
+    except VideoError:  # no readable video track: fall back to the played duration, no window edit
+        full, start, end = duration, 0.0, duration
+    connection.send_result(
+        msg["id"],
+        {
+            "duration": duration,
+            "media_duration": full,
+            "window": {"start": start, "end": end},
+            "still": still,  # a media time (read with the edit list ignored), on the editor's axis
+            "frames": _filmstrip(hass, path, await _modified(box, path)),
+        },
+    )
+
+
+@command(
+    {
+        vol.Required("type"): "shoebox/video-poster",
+        vol.Required("path"): str,
+        vol.Required("at"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+    },
+)
+async def ws_video_poster(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
+) -> None:
+    """A signed poster URL for the frame at an exact time (seconds): the live single frame shown
+    under the scrubber as the user drags. ``at`` is a media time and ``full=1`` grabs on the media
+    timeline, matching the editor's full-length filmstrip. Needs see on the file."""
+    box = loaded_shoebox(hass)
+    path = await box.canonical(msg["path"])
+    grants_of(hass).require(who_of_connection(connection), SEE, item_resource(path))
+    width, height = VIDEO_STILL_PREVIEW_SIZE
+    url = video_url(
+        hass,
+        path,
+        {"poster": "1", "full": "1", "at": f"{msg['at']:.3f}", "size": f"{width}x{height}"},
+        version=await _modified(box, path),
+    )
+    connection.send_result(msg["id"], {"url": url})
+
+
+@command(
+    {
+        vol.Required("type"): "shoebox/video-edit",
+        vol.Required("path"): str,
+        vol.Required("seconds"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+    },
+)
+async def ws_video_edit(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
+) -> None:
+    """Set a Live Photo's hero frame to the chosen time (the editor's save). Needs change on the
+    file, like the picture editor; the edit bumps the file's mtime so poster/thumb/play URLs
+    refresh. Returns the time actually set (clamped to the clip), the duration, and a poster of the
+    new still."""
+    box = loaded_shoebox(hass)
+    path = await box.canonical(msg["path"])
+    grants_of(hass).require(who_of_connection(connection), CHANGE, item_resource(path))
+    still = await box.set_still(path, msg["seconds"])  # media time on the editor's axis
+    duration, _ = await box.video_meta(path)
+    width, height = VIDEO_STILL_PREVIEW_SIZE
+    poster = video_url(
+        hass,
+        path,
+        {"poster": "1", "full": "1", "at": f"{still:.3f}", "size": f"{width}x{height}"},
+        version=await _modified(box, path),
+    )
+    connection.send_result(msg["id"], {"still": still, "duration": duration, "poster": poster})
+
+
+@command(
+    {
+        vol.Required("type"): "shoebox/video-rotate",
+        vol.Required("path"): str,
+        vol.Required("turns"): vol.All(vol.Coerce(int), vol.In([-3, -2, -1, 1, 2, 3])),
+    },
+)
+async def ws_video_rotate(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
+) -> None:
+    """Rotate a video's display by the given quarter turns (clockwise, negative anticlockwise),
+    losslessly. Needs change on the file; the edit bumps mtime so poster/thumb/play URLs refresh.
+    Returns the new rotation in degrees, the duration, and a refreshed poster."""
+    box = loaded_shoebox(hass)
+    path = await box.canonical(msg["path"])
+    grants_of(hass).require(who_of_connection(connection), CHANGE, item_resource(path))
+    rotation = await box.rotate_video(path, msg["turns"])
+    duration, still = await box.video_meta(path)
+    at = min(still if still is not None else duration / 2, duration)
+    poster = await _poster_url(hass, box, path, at)
+    connection.send_result(
+        msg["id"], {"rotation": rotation, "duration": duration, "poster": poster}
+    )
+
+
+@command(
+    {
+        vol.Required("type"): "shoebox/video-trim",
+        vol.Required("path"): str,
+        vol.Required("start"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Required("end"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+    },
+)
+async def ws_video_trim(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
+) -> None:
+    """Trim a video's playable range to [start, end] seconds, losslessly (the window is clamped to
+    the clip). Needs change on the file; the edit bumps mtime so URLs refresh. Returns the new
+    playable duration and a refreshed poster."""
+    box = loaded_shoebox(hass)
+    path = await box.canonical(msg["path"])
+    grants_of(hass).require(who_of_connection(connection), CHANGE, item_resource(path))
+    duration = await box.trim_video(path, msg["start"], msg["end"])
+    _duration, still = await box.video_meta(path)
+    at = min(still if still is not None else duration / 2, duration)
+    poster = await _poster_url(hass, box, path, at)
+    connection.send_result(msg["id"], {"duration": duration, "poster": poster})
+
+
 @callback
 @command({vol.Required("type"): "shoebox/grants"})
 async def ws_grants(
@@ -280,5 +468,17 @@ async def _folder(box: Shoebox, path: str) -> str:
 
 def async_setup_websocket(hass: HomeAssistant) -> None:
     async_register(
-        hass, ws_browse, ws_search, ws_folders, ws_info, ws_edit, ws_grants, ws_grants_set
+        hass,
+        ws_browse,
+        ws_search,
+        ws_folders,
+        ws_info,
+        ws_edit,
+        ws_video_stills,
+        ws_video_poster,
+        ws_video_edit,
+        ws_video_rotate,
+        ws_video_trim,
+        ws_grants,
+        ws_grants_set,
     )

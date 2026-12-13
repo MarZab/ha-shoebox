@@ -2,6 +2,20 @@
 
 All notable changes to Shoebox are listed here. Versions follow [Semantic Versioning](https://semver.org/); pre-releases use Home Assistant's style (`1.0.0b1`, `1.0.0rc1`).
 
+## 0.7.0
+
+- **Videos**: videos in your media folders now show in the panel alongside pictures, with a poster
+  and playback, served at the size and format each viewer can handle.
+- **Lossless video editor**: rotate a video, and trim its start and end, without re-encoding —
+  both are written into the file's own metadata (the display matrix and the edit list), so they
+  keep full quality and can be undone later. Trimming keeps a Live Photo's hero frame on the same
+  moment.
+- **Live Photo hero frame**: choose which frame a Live Photo shows as its still, set losslessly
+  through the clip's edit-list dwell.
+- Pictures now go through the kit's shared imaging pipeline: rendered to size, correctly rotated,
+  and cached under `.cache/shoebox/`.
+- Built on ha-integration-kit v2026.12.2.1 (Home Assistant 2026.12.2).
+
 ## 0.6.0
 
 - **Who may view and edit**: share folders with people. Each person may *view* or *edit* any folder and everything in it, or every media folder, set in the panel with the people icon. Lists, search, pictures, downloads, uploads and every action follow it; the panel shows only what they may see, and is in every user's sidebar once a folder is shared with someone who is not an admin (only admins have it until then, as before). After the update admins (every admin user) and automations may change everything, as before, and nobody else sees anything until you share. Someone with a folder further down sees only the way to it.

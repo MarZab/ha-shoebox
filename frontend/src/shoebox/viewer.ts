@@ -6,6 +6,8 @@ import {
   mdiAspectRatio,
   mdiChevronLeft,
   mdiChevronRight,
+  mdiClose,
+  mdiContentSave,
   mdiDeleteOutline,
   mdiDotsVertical,
   mdiDownloadOutline,
@@ -199,6 +201,20 @@ export class ShoeboxViewer extends ShoeboxDialog {
 
   protected renderHeaderActions(): unknown {
     const t = this.host.t;
+    if (this._cropMode) {
+      // editing a picture: its turn, reset, cancel and save are header icons, like the video editor
+      const busy = this._turning || this._saving;
+      return html`${iconButton({ path: mdiRotateLeft, label: t("rotate_left"), slot: "header-actions", v: "turn-left",
+          disabled: busy, onClick: () => void this._turn(-90) })}
+        ${iconButton({ path: mdiRotateRight, label: t("rotate_right"), slot: "header-actions", v: "turn-right",
+          disabled: busy, onClick: () => void this._turn(90) })}
+        ${iconButton({ path: mdiRestore, label: t("reset"), slot: "header-actions", v: "reset",
+          disabled: busy, onClick: () => { if (this._crop) this._crop.box = null; } })}
+        ${iconButton({ path: mdiClose, label: t("cancel"), slot: "header-actions", v: "cancel-crop",
+          disabled: busy, onClick: () => { this._cropMode = false; } })}
+        ${iconButton({ path: mdiContentSave, label: t("save"), slot: "header-actions", v: "save-crop",
+          disabled: busy, onClick: () => void this._save() })}`;
+    }
     const write = this._current.write === true; // the server checks it too
     return html`${iconButton({ path: mdiMonitorEye, label: t("display_try"), slot: "header-actions", v: "display",
         onClick: () => this.host.openDisplay({ ...this._current, type: "image" }) })}
@@ -246,15 +262,6 @@ export class ShoeboxViewer extends ShoeboxDialog {
     return html`<shoebox-crop .src=${info.base} .box=${info.crop} .label=${t("preview")} .keyLabel=${t("crop_keys")}>
       <div slot="controls">
         <div class="chips">
-          <span class="lbl">${t("rotate")}</span>
-          <ha-button size="s" appearance="plain" data-v="turn-left" @click=${() => this._turn(-90)}
-            ><wa-icon slot="start" .path=${mdiRotateLeft}></wa-icon>${t("rotate_left")}</ha-button
-          >
-          <ha-button size="s" appearance="plain" data-v="turn-right" @click=${() => this._turn(90)}
-            ><wa-icon slot="start" .path=${mdiRotateRight}></wa-icon>${t("rotate_right")}</ha-button
-          >
-        </div>
-        <div class="chips">
           <span class="lbl">${t("aspect")}</span>
           <ha-dropdown placement="bottom-start" id="aspect" @wa-select=${this._aspect}>
             <ha-button slot="trigger" size="s" appearance="plain"
@@ -275,17 +282,6 @@ export class ShoeboxViewer extends ShoeboxDialog {
     return this._cropMode ? this._renderCrop(info) : this._renderView(info);
   }
 
-  protected renderFooter(): unknown {
-    if (!this._cropMode) return nothing;
-    const t = this.host.t;
-    return html`<div slot="footer" class="buttons crop-footer">
-      <ha-button appearance="plain" data-v="reset" title=${t("reset_hint")} @click=${() => !this._turning && this._crop && (this._crop.box = null)}
-        ><wa-icon slot="start" .path=${mdiRestore}></wa-icon>${t("reset")}</ha-button
-      >
-      <ha-button appearance="plain" data-v="cancel-crop" @click=${() => !this._turning && (this._cropMode = false)}>${t("cancel")}</ha-button>
-      <ha-button data-v="save-crop" ?loading=${this._saving} @click=${this._save}>${t("save")}</ha-button>
-    </div>`;
-  }
 }
 
 customElements.define("shoebox-viewer", ShoeboxViewer);

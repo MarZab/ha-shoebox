@@ -54,7 +54,7 @@ import { ShoeboxFile } from "./shoebox/file-dialog.js";
 import { ShoeboxSharing } from "./shoebox/sharing.js";
 import {
   AUDIO, base, DOWNLOAD_URL, folderOfRoute, type Item, type Listing, parent, playable, previewable, routeOf, shownPath,
-  shownView, sizeText, storedView, storeView, UPLOAD_URL, VIDEO, type View, VIEWS,
+  shownView, sizeText, storedView, storeView, UPLOAD_URL, type View, VIEWS,
 } from "./shoebox/files.js";
 import { type Key, type T, textsFor } from "./shoebox/i18n.js";
 import { ShoeboxViewer } from "./shoebox/viewer.js";
@@ -124,6 +124,10 @@ export class ShoeboxPanel extends KitPanel implements Host {
       .thumb wa-icon { position: absolute; inset: 0; margin: auto; width: 40%; height: 40%; min-width: 0; font-size: 64px;
         color: var(--secondary-text-color); }
       .thumb wa-icon.folder { color: var(--primary-color); }
+      /* a play badge over a video poster (grid and list) */
+      .thumb wa-icon.play, .row .pic wa-icon.play { color: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); pointer-events: none; }
+      .row .pic { position: relative; }
+      .row .pic wa-icon.play { position: absolute; inset: 0; margin: auto; width: 60%; height: 60%; font-size: 24px; }
       .tile:hover .thumb img { filter: brightness(85%); }
       .label { display: flex; align-items: center; min-height: 48px; padding-inline-start: var(--ha-space-3, 12px); }
       .label .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ha-font-size-m, 14px); }
@@ -424,7 +428,7 @@ export class ShoeboxPanel extends KitPanel implements Host {
   private _open(item: Item, fromMenu = false): void {
     if (item.type === "folder") this._navigate(item.path);
     else if (item.type === "image") this.openDialog(ShoeboxViewer.create(item));
-    else if (playable(item)) this.openDialog(ShoeboxFile.create(item, "video"));
+    else if (item.type === "video") this.openDialog(ShoeboxFile.create(item, "video"));
     else if (fromMenu || previewable(item)) this.openDialog(ShoeboxFile.create(item, "text"));
   }
 
@@ -702,13 +706,18 @@ export class ShoeboxPanel extends KitPanel implements Host {
 
   private _thumb(it: Item): TemplateResult {
     if (it.type === "folder") return html`<wa-icon class="folder" .path=${mdiFolder}></wa-icon>`;
-    if (it.type === "image" && it.thumb && !this._broken.has(it.thumb)) {
+    // a video shows its poster still (a server-rendered JPEG), with a play badge over it
+    if ((it.type === "image" || it.type === "video") && it.thumb && !this._broken.has(it.thumb)) {
       const src = it.thumb;
-      return html`<img loading="lazy" decoding="async" alt="" src=${src}
+      const img = html`<img loading="lazy" decoding="async" alt="" src=${src}
         @error=${() => (this._broken = new Set(this._broken).add(src))} />`;
+      return it.type === "video"
+        ? html`${img}<wa-icon class="play" .path=${mdiPlayCircleOutline}></wa-icon>`
+        : img;
     }
     if (it.type === "image") return html`<wa-icon .path=${mdiImageBrokenVariant}></wa-icon>`;
-    return html`<wa-icon .path=${VIDEO.test(it.name) ? mdiFileVideoOutline : AUDIO.test(it.name) ? mdiFileMusicOutline : mdiFileOutline}></wa-icon>`;
+    if (it.type === "video") return html`<wa-icon .path=${mdiFileVideoOutline}></wa-icon>`;
+    return html`<wa-icon .path=${AUDIO.test(it.name) ? mdiFileMusicOutline : mdiFileOutline}></wa-icon>`;
   }
 
   private _menuFor(it: Item): TemplateResult {

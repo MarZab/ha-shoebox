@@ -77,7 +77,10 @@ def test_names_that_are_not_utf8_are_skipped(tree: Tree) -> None:
     for name in (b"x/bad\xff.jpg", b"bad\xfe/b.jpg"):
         path = os.fsencode(root) + b"/" + name
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "wb").close()  # a bytes path, which Path cannot hold
+        try:
+            open(path, "wb").close()  # a bytes path, which Path cannot hold
+        except OSError:  # a UTF-8-enforcing filesystem (macOS/APFS) cannot hold such a name
+            pytest.skip("filesystem rejects non-UTF-8 filenames, so the case cannot be set up")
     assert [e.path for e in media.walk(root)] == ["x", "x/a.jpg"]
     assert [e.name for e in media.list_folder(root, "x")[1]] == ["a.jpg"]
 
@@ -88,6 +91,32 @@ def test_list_folder_shows_folders_first_then_files_by_name(tree: Tree) -> None:
     assert (rel, [e.name for e in entries]) == ("x", ["z", "a.txt", "B.jpg"])
     with pytest.raises(MediaError, match="not a folder"):
         media.list_folder(root, "x/a.txt")
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("a.MOV", "video"),
+        ("a.mp4", "video"),
+        ("a.webm", "video"),
+        ("a.jpg", "image"),
+        ("a.mp3", "file"),  # audio is a plain file: no poster or tier
+        ("a.txt", "file"),
+    ],
+)
+def test_kind_classifies_videos(name: str, expected: str) -> None:
+    assert media.kind(name) == expected
+
+
+def test_listing_marks_videos_and_rotations_include_them(tree: Tree) -> None:
+    root = tree("clip.mov", "photo.jpg", "notes.txt")
+    assert {e.path: e.type for e in media.walk(root)} == {
+        "clip.mov": "video",
+        "photo.jpg": "image",
+        "notes.txt": "file",
+    }
+    # a rotation cycles pictures and videos (a video rides it as its poster); plain files never
+    assert media.select_pictures(media.walk(root), ["**"]) == ["clip.mov", "photo.jpg"]
 
 
 # ---------------------------------------------------------------- patterns and order

@@ -10,6 +10,7 @@ from PIL import Image, ImageOps
 import pytest
 
 from custom_components.shoebox import imaging
+from custom_components.shoebox._kit.imaging import ImageError as PictureError, parse_crop, read_xmp
 from custom_components.shoebox.errors import ImageError
 
 from .images import colour_at, write_image
@@ -73,11 +74,11 @@ def test_crop_keeps_other_xmp_fields(tmp_path: Path) -> None:
     Image.new("RGB", (20, 10)).save(path, "JPEG", xmp=xmp.encode())
     imaging.set_crop(path, (0.0, 0.0, 0.5, 0.5))
     imaging.set_crop(path, (0.5, 0.5, 1.0, 1.0))
-    text = imaging.read_xmp(path) or ""
+    text = read_xmp(path) or ""
     assert text.count("CropLeft") == 1
     assert imaging.get_crop(path) == pytest.approx((0.5, 0.5, 1.0, 1.0))
     imaging.set_crop(path, None)
-    assert 'dc:format="image/jpeg"' in (imaging.read_xmp(path) or "")
+    assert 'dc:format="image/jpeg"' in (read_xmp(path) or "")
     assert imaging.get_crop(path) is None
 
 
@@ -106,7 +107,7 @@ def test_crop_keeps_other_xmp_fields(tmp_path: Path) -> None:
     ],
 )
 def test_reads_crops_written_by_other_apps(xmp: str, expected: tuple[float, ...] | None) -> None:
-    crop = imaging.parse_crop(f'<d xmlns:c="{imaging.CRS_NS}">{xmp}</d>')
+    crop = parse_crop(f'<d xmlns:c="{imaging.CRS_NS}">{xmp}</d>')
     assert crop == (pytest.approx(expected) if expected else None)
 
 
@@ -213,29 +214,33 @@ def _jpeg(tmp_path: Path) -> Path:
     return write_image(tmp_path / "a.jpg")
 
 
+# The editor's own refusals are errors.ImageError (with a message); the picture pipeline's come
+# from _kit.imaging as a key-only ImageError. Both carry a translation key the runtime maps.
 @pytest.mark.parametrize(
-    ("make", "call", "message"),
+    ("make", "call", "key"),
     [
-        (_jpeg, lambda p: imaging.rotate(p, 45), "multiple of 90"),
-        (_jpeg, lambda p: imaging.set_orientation(p, 9), r"1\.\.8"),
-        (_jpeg, lambda p: imaging.set_crop(p, (0.5, 0, 0.4, 1)), "crop needs"),
-        (_jpeg, lambda p: imaging.crop_shown(p, (0.5, 0.0, 0.2, 1.0)), "crop needs"),
-        (_jpeg, lambda p: imaging.render(p, 10, 10, "stretch"), "fit must be"),
-        (_png, lambda p: imaging.set_orientation(p, 6), "only possible in JPEG"),
-        (_png, lambda p: imaging.edit(p, 90, None), "only possible in JPEG"),
-        (_damaged_exif, lambda p: imaging.set_orientation(p, 6), "damaged EXIF"),
-        (_bytes(b"\xff\xd8\x00\x00"), lambda p: imaging.set_orientation(p, 6), "Damaged JPEG"),
-        (_bytes(b"\xff\xd8\xff"), lambda p: imaging.set_orientation(p, 6), "Damaged JPEG"),
-        (_bytes(b"not a picture"), lambda p: imaging.render(p, 10, 10), "cannot read"),
-        (_truncated, lambda p: imaging.render(p, 10, 10), "cannot read"),
+        (_jpeg, lambda p: imaging.rotate(p, 45), "rotate_by_90"),
+        (_jpeg, lambda p: imaging.set_orientation(p, 9), "orientation_range"),
+        (_jpeg, lambda p: imaging.set_crop(p, (0.5, 0, 0.4, 1)), "crop_range"),
+        (_jpeg, lambda p: imaging.crop_shown(p, (0.5, 0.0, 0.2, 1.0)), "crop_range"),
+        (_jpeg, lambda p: imaging.render(p, 10, 10, "stretch"), "picture_invalid_fit"),
+        (_png, lambda p: imaging.set_orientation(p, 6), "jpeg_only"),
+        (_png, lambda p: imaging.edit(p, 90, None), "jpeg_only"),
+        (_damaged_exif, lambda p: imaging.set_orientation(p, 6), "damaged_exif"),
+        (_bytes(b"\xff\xd8\x00\x00"), lambda p: imaging.set_orientation(p, 6), "damaged_jpeg"),
+        (_bytes(b"\xff\xd8\xff"), lambda p: imaging.set_orientation(p, 6), "damaged_jpeg"),
+        (_bytes(b"not a picture"), lambda p: imaging.render(p, 10, 10), "picture_unreadable"),
+        (_truncated, lambda p: imaging.render(p, 10, 10), "picture_unreadable"),
     ],
 )
 def test_refusals(
-    tmp_path: Path, make: Callable[[Path], Path], call: Callable[[Path], object], message: str
+    tmp_path: Path, make: Callable[[Path], Path], call: Callable[[Path], object], key: str
 ) -> None:
-    with pytest.raises(ImageError, match=message) as err:
+    with pytest.raises((ImageError, PictureError)) as err:
         call(make(tmp_path))
-    assert str(tmp_path) not in str(err.value)  # users see names, not where files live
+    assert err.value.key == key
+    # users see names, not where files live
+    assert str(tmp_path) not in " ".join(err.value.placeholders.values())
 
 
 # ---------------------------------------------------------------- preparing
@@ -290,8 +295,9 @@ def test_render_refuses_huge_pictures_before_decoding(tmp_path: Path) -> None:
         + chunk(b"IDAT", zlib.compress(b""))
         + chunk(b"IEND", b"")
     )
-    with pytest.raises(ImageError, match="too large"):
+    with pytest.raises(PictureError) as err:
         imaging.render(path, 320, 320)
+    assert err.value.key == "picture_too_large"
 
 
 def test_render_png_with_transparency(tmp_path: Path) -> None:
