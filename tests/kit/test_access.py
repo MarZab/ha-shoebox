@@ -13,6 +13,7 @@ from typing import Any
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
 from homeassistant.core import Context, HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er, llm
 from homeassistant.setup import async_setup_component
 import probatio
@@ -27,6 +28,14 @@ DOMAIN = "kit_access_test"
 
 def _kit(name: str) -> Any:
     return importlib.import_module(f"custom_components.{component_domain()}._kit.{name}")
+
+
+def _feature(name: str) -> Any:
+    """A kit module another feature brings (websocket, services, llm): without it the test is
+    skipped."""
+    if importlib.util.find_spec(f"custom_components.{component_domain()}._kit.{name}") is None:
+        pytest.skip(f"the component has no _kit/{name}.py")
+    return _kit(name)
 
 
 @pytest.fixture
@@ -207,14 +216,15 @@ async def test_listeners_hear_who_the_grants_reach_change(
     assert len(heard) == 2
 
 
-async def test_commands_actions_and_tools_check_grants(
+async def test_commands_check_grants(
     hass: HomeAssistant,
     access: Any,
     hass_ws_client: WebSocketGenerator,
     hass_read_only_user: User,
     hass_read_only_access_token: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    kit, ws, services = _kit("access"), _kit("websocket"), _kit("services")
+    kit, ws = _kit("access"), _feature("websocket")
     _person(hass, "person.ana", hass_read_only_user)
     await access.async_set("inbox:family", [("person.ana", kit.READ), ("device:sat1", kit.READ)])
     need = kit.Need(DOMAIN, kit.READ, lambda data: f"inbox:{data['inbox']}")
@@ -233,8 +243,24 @@ async def test_commands_actions_and_tools_check_grants(
     assert (await ana.receive_json())["result"] == {"inbox": "family"}
     admin = await hass_ws_client(hass)  # the owner, an admin without a grant
     await admin.send_json_auto_id({"type": f"{DOMAIN}/read", "inbox": "family"})
-    assert not (await admin.receive_json())["success"]
+    refused = await admin.receive_json()
+    assert not refused["success"]
+    # the answer Home Assistant gives a translated error, without its ERROR log line: a refusal
+    # is not a failure of the integration
+    assert refused["error"]["code"] == "home_assistant_error"
+    assert refused["error"]["translation_key"] == "not_allowed"
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    # and a refused action is the caller's doing (400 over REST, not 500)
+    assert issubclass(kit.NotAllowed, ServiceValidationError)
 
+
+async def test_actions_check_grants(
+    hass: HomeAssistant, access: Any, hass_read_only_user: User
+) -> None:
+    kit, services = _kit("access"), _feature("services")
+    _person(hass, "person.ana", hass_read_only_user)
+    await access.async_set("inbox:family", [("person.ana", kit.READ)])
+    need = kit.Need(DOMAIN, kit.READ, lambda data: f"inbox:{data['inbox']}")
     calls: list[ServiceCall] = []
 
     @services.service("read", {probatio.Required("inbox"): str}, access=need)
@@ -252,9 +278,13 @@ async def test_commands_actions_and_tools_check_grants(
     await hass.services.async_call(DOMAIN, "read", data, blocking=True)
     assert len(calls) == 2
 
-    if importlib.util.find_spec(f"custom_components.{component_domain()}._kit.llm") is None:
-        return  # Assist tools: the assist feature
-    tools = _kit("llm")
+
+async def test_tools_check_grants(
+    hass: HomeAssistant, access: Any, hass_read_only_user: User
+) -> None:
+    kit, tools = _kit("access"), _feature("llm")
+    _person(hass, "person.ana", hass_read_only_user)
+    need = kit.Need(DOMAIN, kit.READ, lambda data: f"inbox:{data['inbox']}")
 
     @tools.tool(DOMAIN, "read", "Read.", {probatio.Required("inbox"): str}, access=need)
     async def read_tool(hass: HomeAssistant, args: dict[str, Any], ctx: Any) -> dict[str, Any]:
@@ -288,7 +318,7 @@ async def test_a_subscription_ends_when_its_grant_goes(
 ) -> None:
     """access= on a subscription is checked again whenever the grants or who they reach change:
     no events after the grant is gone."""
-    kit, ws = _kit("access"), _kit("websocket")
+    kit, ws = _kit("access"), _feature("websocket")
     _person(hass, "person.ana", hass_read_only_user)
     await access.async_set("inbox:family", [("person.ana", kit.READ)])
     need = kit.Need(DOMAIN, kit.READ, lambda data: f"inbox:{data['inbox']}")
@@ -369,10 +399,11 @@ async def test_a_handler_checks_every_other_resource_it_touches(
     hass_ws_client: WebSocketGenerator,
     hass_read_only_user: User,
     hass_read_only_access_token: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """access= checks only the resource the request names: a command for inbox:a that also
     writes to inbox:b checks inbox:b itself."""
-    kit, ws = _kit("access"), _kit("websocket")
+    kit, ws = _kit("access"), _feature("websocket")
     _person(hass, "person.ana", hass_read_only_user)
     await access.async_set("inbox:a", [("person.ana", kit.CONTROL)])
     await access.async_set("inbox:b", [("person.ana", kit.READ)])
@@ -397,7 +428,10 @@ async def test_a_handler_checks_every_other_resource_it_touches(
     ws.async_register(hass, move)
     ana = await hass_ws_client(hass, hass_read_only_access_token)
     await ana.send_json_auto_id({"type": f"{DOMAIN}/move", "inbox": "a", "to": "b"})
-    assert not (await ana.receive_json())["success"]  # only read on inbox:b
+    refused = await ana.receive_json()  # only read on inbox:b
+    assert not refused["success"]
+    assert refused["error"]["translation_key"] == "not_allowed"
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]  # as access= refuses
     await access.async_set("inbox:b", [("person.ana", kit.CONTROL)])
     await ana.send_json_auto_id({"type": f"{DOMAIN}/move", "inbox": "a", "to": "b"})
     assert (await ana.receive_json())["success"]

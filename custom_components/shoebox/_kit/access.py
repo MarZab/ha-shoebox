@@ -34,8 +34,8 @@ itself, or filters them, or it hands out what no grant gives:
     access.require(who_of_connection(connection), CONTROL, f"inbox:{msg['to']}")
     inboxes = access.visible(who, READ, [f"inbox:{i}" for i in all_ids])
 
-A refusal raises NotAllowed, a HomeAssistantError translated with `exceptions.not_allowed` (and a
-bad grant sent to `<domain>/access/set` `exceptions.invalid_grant`) in the
+A refusal raises NotAllowed, a ServiceValidationError translated with `exceptions.not_allowed`
+(and a bad grant sent to `<domain>/access/set` `exceptions.invalid_grant`) in the
 integration's translations/en.json (a kit test asks for it when the integration uses grants).
 Admins, and whoever has EDIT on a resource, change its grants (with `<domain>/access/grants` and
 `<domain>/access/set`, from the integration's own editor); every change is logged with who made it.
@@ -68,7 +68,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError, UnknownUser
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, UnknownUser
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.llm import LLMContext
 from homeassistant.util.hass_dict import HassKey
@@ -100,8 +100,29 @@ class AccessStore(VersionedStore[dict[str, Any]]):
 _WHO = re.compile(r"^(everyone|admins|automations|person\.[a-z0-9_]+|device:[A-Za-z0-9_-]+)$")
 
 
-class NotAllowed(HomeAssistantError):
-    """Refused: no grant gives the asker this."""
+class NotAllowed(ServiceValidationError):
+    """Refused: no grant gives the asker this. A ServiceValidationError (the asker's doing, not a
+    failure of the integration): Home Assistant answers a refused action with 400 instead of
+    500 and logs no traceback."""
+
+
+@callback
+def send_refusal(
+    connection: websocket_api.ActiveConnection, msg: Mapping[str, Any], err: NotAllowed
+) -> None:
+    """Answer a WebSocket command with the refusal, as Home Assistant would (the same code and
+    translation), without its ERROR log line: a refusal is not an error of the integration."""
+    connection.logger.debug("Refused %s: %s", msg.get("type"), err)
+    connection.send_message(
+        websocket_api.messages.error_message(
+            msg["id"],
+            websocket_api.const.ERR_HOME_ASSISTANT_ERROR,
+            str(err),
+            translation_domain=err.translation_domain,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -362,6 +383,9 @@ async def async_setup_access(
     an editor uses. Call once, in async_setup. On a new install (`access.stored` is False)
     the integration sets its first grants in async_setup_entry, not in async_setup: deleted and
     added again in one run, async_setup does not run again."""
+    bad = sorted(kind for kind in kinds if not re.fullmatch(r"[a-z_]+", kind))
+    if bad:  # the editor's commands take a resource as `<kind>:<id>`, the kind in a-z and _
+        raise ValueError(f"{', '.join(bad)}: a kind of resource is lower-case letters and _")
     access = Access(hass, domain, kinds)
     await access.async_load()
     hass.data.setdefault(_ACCESS, {})[domain] = access
@@ -438,7 +462,9 @@ async def async_setup_access(
     ) -> None:
         who = who_of_connection(connection)
         if not access.may_change(who, msg["resource"]):
-            raise NotAllowed(translation_domain=domain, translation_key="not_allowed")
+            refusal = NotAllowed(translation_domain=domain, translation_key="not_allowed")
+            send_refusal(connection, msg, refusal)
+            return
         grants = access.grants_of(msg["resource"])
         connection.send_result(
             msg["id"], {"grants": [{"who": g.who, "level": g.level} for g in grants]}
@@ -451,7 +477,9 @@ async def async_setup_access(
     ) -> None:
         who = who_of_connection(connection)
         if not access.may_change(who, msg["resource"]):
-            raise NotAllowed(translation_domain=domain, translation_key="not_allowed")
+            refusal = NotAllowed(translation_domain=domain, translation_key="not_allowed")
+            send_refusal(connection, msg, refusal)
+            return
         try:
             await access.async_set(
                 msg["resource"], [(g["who"], g["level"]) for g in msg["grants"]], by=who
