@@ -12,7 +12,6 @@ features:
 - imaging
 - video
 - dev
-- next_ha
 frontend_version: '20261125.4'
 github_repo: MarZab/ha-shoebox
 ha_version: 2026.12.0
