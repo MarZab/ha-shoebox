@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
+import sys
 
 import pytest
 
-from custom_components.shoebox import media
+from custom_components.shoebox import media, upload
 from custom_components.shoebox.errors import MediaError
 from custom_components.shoebox.library import Library
 
@@ -18,7 +20,8 @@ from .conftest import Tree
     ("path", "expected"),
     [
         ("a/b.jpg", "a/b.jpg"),
-        (" a/./b.jpg ", "a/b.jpg"),
+        ("a/./b.jpg", "a/b.jpg"),
+        ("a/b.jpg ", "a/b.jpg "),  # another file than a/b.jpg
         ("new/folder", "new/folder"),  # need not exist
         ("ROOT/a/b.jpg", "a/b.jpg"),  # absolute below the root
     ],
@@ -160,6 +163,45 @@ def test_bad_patterns(pattern: str, message: str) -> None:
         media.check_pattern(pattern)
 
 
+def test_select_refuses_patterns_that_backtrack(tree: Tree) -> None:
+    entries = media.walk(tree("a" * 60 + ".jpg", "b.txt"))
+    for pattern in ("re:(a+)+$", "*a" * 12 + "b"):  # each would run for longer than anyone waits
+        with pytest.raises(MediaError, match="more than a second"):
+            media.select(entries, pattern)
+    deep = media.Entry("/".join(["a" * 250] * 15) + ".jpg", "image", 0, 0)
+    for pattern in ("**a**a**b", "****a****a**b"):  # half a minute on a long path
+        with pytest.raises(MediaError, match="more than a second"):
+            media.select([deep], pattern)
+    assert [e.path for e in media.select(entries, "re:^b", "file")] == ["b.txt"]
+
+
+def test_patterns_are_tried_only_where_they_may_be_slow(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Usual globs cost no process, so they work without one; a pattern that cannot be tried is
+    not called slow."""
+    entries = media.walk(tree("a/x.jpg"))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "missing"))
+    for pattern in ("**", "a/**", "**/a/*", "a/**/x*.*", "*/*.jpg"):
+        media.select(entries, pattern)
+    with pytest.raises(MediaError, match="Could not try") as err:
+        media.select(entries, "re:x")
+    assert str(tmp_path) not in str(err.value)
+    monkeypatch.setattr(sys, "executable", shutil.which("false"))
+    with pytest.raises(MediaError, match="exit status 1"):
+        media.select(entries, "re:x")
+
+
+def test_what_is_left_of_a_move_is_reported_once_and_stays(
+    tree: Tree, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tree("a/.move-old/b.jpg", "a/c.jpg")
+    for _ in range(2):
+        assert [e.path for e in media.walk(root)] == ["a", "a/c.jpg"]
+    assert caplog.text.count(str(root / "a/.move-old")) == 1
+    assert (root / "a/.move-old/b.jpg").exists()
+
+
 @pytest.mark.parametrize(
     ("patterns", "expected"),
     [
@@ -221,13 +263,21 @@ def test_file_operations(tree: Tree) -> None:
         (lambda r: move(r, "a.jpg", "b.jpg"), "not a folder"),
         (lambda r: move(r, "b.jpg", "dest"), "already exists"),
         (lambda r: move(r, "dest", "dest/sub"), "into itself"),
+        (lambda r: move(r, "a.jpg", ".old"), "starts with a dot"),
         (lambda r: media.rename(r, "a.jpg", "b.jpg"), "already exists"),
         (lambda r: media.rename(r, "a.jpg", "s/b.jpg"), "not a valid name"),
         (lambda r: media.rename(r, "a.jpg", " a.jpg"), "not a valid name"),
         (lambda r: media.delete(r, "missing.jpg"), "does not exist"),
+        (lambda r: media.rename(r, "a.jpg", ".a.jpg"), "starts with a dot"),
+        (lambda r: media.create_folder(r, "new/.x/y"), "starts with a dot"),
+        (lambda r: media.create_folder(r, ".old/new"), "starts with a dot"),
+        (lambda r: media.create_folder(r, "new/x /y"), "not a valid name"),
+        (lambda r: upload.target_folder(r, ".old"), "starts with a dot"),
     ],
 )
 def test_file_operations_refuse(tree: Tree, call: object, message: str) -> None:
-    root = tree("a.jpg", "b.jpg", "dest/b.jpg", "dest/sub/")
+    root = tree("a.jpg", "b.jpg", "dest/b.jpg", "dest/sub/", ".old/")
+    before = sorted(root.rglob("*"))
     with pytest.raises(MediaError, match=message):
         call(root)  # type: ignore[operator]
+    assert sorted(root.rglob("*")) == before

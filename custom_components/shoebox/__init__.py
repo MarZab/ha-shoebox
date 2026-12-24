@@ -21,11 +21,10 @@ from .const import (
     PANEL_ICON,
     PANEL_URL_PATH,
     STORAGE_KEY,
-    SUBENTRY_ROTATION,
     TITLE,
 )
 from .grants import async_first_grants, async_setup_grants, async_shared_beyond_admins
-from .runtime import Shoebox, chosen_folders
+from .runtime import Shoebox, chosen_folders, rotations_of
 from .services import async_setup_services
 from .views import DeviceImageView, DownloadView, MediaView, RenderView, UploadView, VideoView
 from .websocket import async_setup_websocket
@@ -82,11 +81,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> b
                 translation_placeholders={"folder": name},
             )
     await hass.async_add_executor_job(shoebox.cache.evict)
-    await shoebox.rotations.async_load(
-        sub.subentry_id
-        for sub in entry.subentries.values()
-        if sub.subentry_type == SUBENTRY_ROTATION
-    )
+    await shoebox.rotations.async_load(rotations_of(entry))
     entry.runtime_data = shoebox
     await async_first_grants(hass)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
@@ -112,6 +107,7 @@ async def _async_show_panel(hass: HomeAssistant) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> bool:
+    await entry.runtime_data.async_close()
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     await entry.runtime_data.rotations.async_close()
     # A reload keeps the panel (see PANEL); disabling the entry takes it away. Home Assistant sets

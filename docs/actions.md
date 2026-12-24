@@ -2,7 +2,7 @@
 
 Shoebox's actions work on files and folders in the media folders Shoebox uses. A call from a user needs their [grants](security.md#who-may-do-what): *view* for `shoebox.list` (it lists only what they may see), *edit* on the folders an action changes. Automations and scripts are *Automations and scripts* in the grants; at first they may change everything.
 
-Paths start with the name of a media folder: `local` is My media, so a picture there is `local/Family/beach.jpg`. Absolute paths below a chosen media folder (`/media/Family/beach.jpg`) work too. Media folders Shoebox does not use, the media folders themselves, `..` and symbolic links are refused.
+Paths start with the name of a media folder: `local` is My media, so a picture there is `local/Family/beach.jpg`. Absolute paths below a chosen media folder (`/media/Family/beach.jpg`) work too. Media folders Shoebox does not use, the media folders themselves, `..` and symbolic links are refused. A path is taken exactly as given: a space at its start or end is part of the name.
 
 Every action can return a response; use `response_variable` in a script or automation. Refusals stop the script with a message in your language, for example *"local/Family/beach.jpg" does not exist.*
 
@@ -36,11 +36,11 @@ items:
     modified: 1763371260.0
 ```
 
-`size` is in bytes; `modified` is a Unix timestamp. Items are sorted by path.
+`size` is in bytes; `modified` is a Unix timestamp. Items are sorted by path. A pattern that takes more than a second to match is refused.
 
 ## create_folder
 
-Creates a folder in a media folder, with any missing parent folders. Creating a folder that exists does nothing.
+Creates a folder in a media folder, with any missing parent folders. Creating a folder that exists does nothing. Names that start with a dot are refused, since Shoebox does not show them.
 
 ```yaml
 action: shoebox.create_folder
@@ -74,7 +74,7 @@ path: local/Family/2025 Summer/IMG_0001.jpg
 
 ## rename
 
-Renames a file or folder where it is. Nothing is overwritten.
+Renames a file or folder where it is. Nothing is overwritten, and a new name that starts with a dot is refused.
 
 ```yaml
 action: shoebox.rename

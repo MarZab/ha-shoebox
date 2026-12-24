@@ -18,6 +18,7 @@ from .conftest import Tree
         ("C:\\Users\\me\\photo.jpg", "photo.jpg"),
         ("../../etc/photo.jpg", "photo.jpg"),
         ("  .hidden.jpg ", "hidden.jpg"),
+        (". . .hidden.jpg", "hidden.jpg"),
         ("pho\x00to\x1f.jpg", "photo.jpg"),
         ("Cafe\u0301.jpg", "Café.jpg"),
     ],

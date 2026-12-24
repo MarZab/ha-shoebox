@@ -2,6 +2,47 @@
 
 All notable changes to Shoebox are listed here. Versions follow [Semantic Versioning](https://semver.org/); pre-releases use Home Assistant's style (`1.0.0b1`, `1.0.0rc1`).
 
+## Unreleased
+
+- **Paths name exactly one file**: a space at the start or end of a path is part of the name.
+  Deleting, renaming, moving or editing `a.jpg ` (with a space) no longer acts on `a.jpg`.
+- Renaming to a name that starts with a dot, creating such a folder, and creating a folder in or
+  uploading to a hidden folder are refused: the result would not show in any listing.
+- A move to another disk that fails part way leaves nothing at the target, so it can be tried
+  again; the original stays, and goes only once the copy is safely on the disk.
+- Moving something into a hidden folder is refused, as creating and uploading there are.
+- What an interrupted move leaves behind (a hidden `.move-…` folder) is named in the log.
+- `shoebox.list` refuses a pattern that takes more than a second to match, and saving a rotation
+  finds such a pattern without stalling Home Assistant.
+- A pattern whose speed could not be tried is refused with a message that says so.
+- **Edits of one file no longer get in each other's way**: they are applied one after the other, and
+  a file that is being moved, renamed or deleted is not brought back by an edit. A change that had
+  to wait checks again whether the person may still make it.
+- Editing a video updates the rotations that show it, as editing a picture does; a rotation's image
+  entity never shows `live`, `motion_frames` or `duration` of the item before it.
+- A file added to a folder while the folder moves to another disk stays where it was, instead of
+  being deleted with the original.
+- **Video edits refuse files they do not fully understand**: a damaged or unusual video is left as it
+  was instead of being written to, and trimming refuses a video that plays several segments or at
+  another speed. The hero frame of a trimmed Live Photo can be set anywhere in the full clip.
+- **Trimming a video keeps sound and picture together**: sound that starts later than the picture,
+  and the small offsets most cameras and converters write, stay as they were through every trim,
+  and widening the clip again restores them. A video whose sound could not follow the picture, or
+  whose picture starts late, is refused and left unchanged.
+- The video editor opens for videos whose full length cannot be read.
+- Videos play with the cache turned off or full, and a video is prepared once however many parts the
+  player asks for. Pictures no longer wait for videos being prepared.
+- Videos keep their shape in a rotation's image entity, on devices and in the media browser,
+  instead of being cropped to a square or a wide frame. A device that asks without `fit` gets
+  `contain`, as documented and as for pictures: add `fit=cover` for a video image of exactly the
+  size asked for.
+- Addresses answer with the right status: 500 or 503 when Home Assistant cannot read a file or
+  Shoebox is not loaded, and 400 for a time that is not a number, instead of 404 or an error.
+- Error messages no longer show where files are on the host when a copy or ffmpeg fails.
+- The panel lists the folder again when the connection to Home Assistant is back, and a picture that
+  does not load no longer keeps the editor's buttons disabled. When a video's trim is saved but its
+  hero frame is refused, the editor knows the trim is in the file.
+
 ## 0.7.0
 
 - **Videos**: videos in your media folders now show in the panel alongside pictures, with a poster

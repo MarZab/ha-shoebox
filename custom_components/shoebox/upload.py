@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Final
 import unicodedata
 
 from .errors import MediaError
-from .media import resolve
+from .media import check_shown, resolve
 
 # In bytes, as file systems count: 255 for a name, less room for "-9999" from free_name
 MAX_NAME: Final = 255 - len("-9999")
@@ -31,7 +32,8 @@ def safe_name(filename: str) -> str:
     """
     name = unicodedata.normalize("NFC", str(filename or ""))
     name = name.replace("\\", "/").rsplit("/", 1)[-1]
-    name = "".join(c for c in name if unicodedata.category(c)[0] != "C").strip().lstrip(".").strip()
+    name = "".join(c for c in name if unicodedata.category(c)[0] != "C")
+    name = re.sub(r"^[\s.]+", "", name).rstrip()
     if not name:
         raise MediaError("invalid_file_name", name=filename)
     if len(name.encode()) > MAX_NAME:
@@ -51,10 +53,12 @@ def check_type(name: str, content_type: str | None) -> None:
 
 
 def target_folder(root: Path, folder: str) -> Path:
-    """The folder to upload into ("" is the media folder); it must exist."""
+    """The folder to upload into ("" is the media folder); it must exist and
+    not be hidden, where the upload would not be listed."""
     real = resolve(root, folder or ".", allow_root=True)
     if not real.is_dir():
         raise MediaError("not_a_folder", path=folder)
+    check_shown(root, real)
     return real
 
 

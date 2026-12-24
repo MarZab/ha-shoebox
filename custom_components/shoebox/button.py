@@ -9,8 +9,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ShoeboxConfigEntry
-from .const import SUBENTRY_ROTATION
 from .entity import RotationEntity
+from .runtime import rotations_of
 
 PARALLEL_UPDATES = 0
 
@@ -20,12 +20,10 @@ async def async_setup_entry(
     entry: ShoeboxConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    for subentry in entry.subentries.values():
-        if subentry.subentry_type == SUBENTRY_ROTATION:
-            async_add_entities(
-                [NextButton(entry.runtime_data, subentry)],
-                config_subentry_id=subentry.subentry_id,
-            )
+    for rotation_id, subentry in rotations_of(entry).items():
+        async_add_entities(
+            [NextButton(entry.runtime_data, subentry)], config_subentry_id=rotation_id
+        )
 
 
 class NextButton(RotationEntity, ButtonEntity):

@@ -49,6 +49,7 @@
         "no_pattern": "Vnesite vsaj en vzorec.",
         "invalid_pattern": "Vzorec ni veljaven.",
         "slow_patterns": "Ujemanje teh vzorcev s slikami traja več kot sekundo; poenostavite jih (manj \"**\", enostavnejši re: izrazi).",
+        "patterns_not_tried": "Ni bilo mogoče preizkusiti, koliko časa traja ujemanje teh vzorcev; razlog je v dnevniku.",
         "no_name": "Rotaciji dajte ime."
       },
       "abort": {
@@ -245,11 +246,20 @@
     "invalid_name": {
       "message": "\"{name}\" ni veljavno ime."
     },
+    "hidden_name": {
+      "message": "\"{name}\" se začne s piko: Shoebox takih imen ne prikazuje."
+    },
     "empty_pattern": {
       "message": "Vzorec je prazen."
     },
     "invalid_pattern": {
       "message": "Neveljaven vzorec \"{pattern}\": {error}."
+    },
+    "slow_pattern": {
+      "message": "Ujemanje vzorca s potmi traja več kot sekundo; poenostavite ga."
+    },
+    "pattern_not_tried": {
+      "message": "Ni bilo mogoče preizkusiti, koliko časa traja ujemanje vzorca ({error})."
     },
     "invalid_type": {
       "message": "Vrsta mora biti ena od {types}."

@@ -49,6 +49,7 @@
         "no_pattern": "Give at least one pattern.",
         "invalid_pattern": "A pattern is not valid.",
         "slow_patterns": "These patterns take more than a second to match the pictures; simplify them (fewer \"**\", simpler re: expressions).",
+        "patterns_not_tried": "Could not try how long these patterns take; the log says why.",
         "no_name": "Give the rotation a name."
       },
       "abort": {
@@ -245,11 +246,20 @@
     "invalid_name": {
       "message": "\"{name}\" is not a valid name."
     },
+    "hidden_name": {
+      "message": "\"{name}\" starts with a dot: Shoebox does not show such names."
+    },
     "empty_pattern": {
       "message": "The pattern is empty."
     },
     "invalid_pattern": {
       "message": "Invalid pattern \"{pattern}\": {error}."
+    },
+    "slow_pattern": {
+      "message": "The pattern takes more than a second to match the paths; simplify it."
+    },
+    "pattern_not_tried": {
+      "message": "Could not try how long the pattern takes ({error})."
     },
     "invalid_type": {
       "message": "The type must be one of {types}."

@@ -60,7 +60,7 @@ Testing policy:
 - Never add tests just to raise coverage.
 - If unsure whether a test is worth it, leave it out and mention it in the summary.
 
-Also: no network and no sleeping; a bug fix starts with a failing test. The panel's pure helpers and its main view have Vitest tests in `frontend/test/shoebox/` (`mise run frontend:test`); the rest is checked with `mise run dev:panel` and the checklist in docs/development.md.
+Also: no network and no sleeping; a bug fix starts with a failing test. The panel's pure helpers, its main view, the upload queue, the picture viewer with its crop, the video editor and the grant editor have Vitest tests in `frontend/test/shoebox/` (`mise run frontend:test`); the rest is checked with `mise run dev:panel` and the checklist in docs/development.md.
 
 ## Backlog
 

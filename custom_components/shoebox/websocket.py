@@ -9,8 +9,6 @@ connection, because an <img> cannot send the Authorization header.
 from __future__ import annotations
 
 from datetime import timedelta
-from functools import partial
-import os
 from typing import Any, Final
 
 from homeassistant.components import websocket_api
@@ -21,7 +19,6 @@ from yarl import URL
 from . import imaging, media
 from ._kit.access import LEVELS, Who, who_of_connection
 from ._kit.http import signed_url
-from ._kit.video import VideoError
 from ._kit.websocket import async_register, command
 from .const import (
     PANEL_URL_LIFETIME_S,
@@ -44,13 +41,14 @@ from .grants import (
     item_resource,
     where,
 )
-from .runtime import Shoebox, loaded_shoebox
+from .runtime import Shoebox, loaded_shoebox, seconds
 from .services import FRACTION
 
 THUMB: Final = (320, 320, "cover")
 VIEW: Final = (2048, 2048, "contain")
 BASE: Final = (1600, 1600, "contain")  # the editor draws a new crop on the whole picture
 SEARCH_LIMIT: Final = 100  # as in Home Assistant's media search
+SECONDS: Final = vol.All(vol.Coerce(float), seconds, vol.Range(min=0))
 
 
 type _Message = dict[str, Any]
@@ -143,7 +141,7 @@ async def ws_search(
     media search: at most SEARCH_LIMIT, and whether there were more."""
     box = loaded_shoebox(hass)
     grants, who = grants_of(hass), who_of_connection(connection)
-    if msg["path"].strip().strip("/"):
+    if not box.library.is_top(msg["path"]):
         grants.require_into(who, await box.canonical(msg["path"], allow_folder=True))
     # only what the asker may see counts towards the limit
     found, more = await box.run(
@@ -162,7 +160,7 @@ async def ws_browse(
     folders in it; `sharing`: the resources whose grants they may change, narrowest first."""
     box = loaded_shoebox(hass)
     grants, who = grants_of(hass), who_of_connection(connection)
-    if msg["path"].strip().strip("/"):
+    if not box.library.is_top(msg["path"]):
         grants.require_into(who, await box.canonical(msg["path"], allow_folder=True))
     rel, entries = await box.run(box.library.list_folder, msg["path"])
     titles = _titles(box, grants, who)
@@ -195,14 +193,20 @@ async def ws_folders(
     connection.send_result(msg["id"], {"folders": allowed})
 
 
-async def _info(hass: HomeAssistant, box: Shoebox, path: str) -> dict[str, Any]:
-    real = await box.run(box.library.resolve_file, path)
-    rel = box.library.relative(real)
-    info = await box.run(imaging.info, real)
+async def _file(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message, level: str
+) -> tuple[Shoebox, Who, str]:
+    """Shoebox, the asker, and the canonical path of the file the message names, when they may
+    `level` it."""
+    box, who = loaded_shoebox(hass), who_of_connection(connection)
+    return box, who, await box.allowed(who, level, msg["path"])
+
+
+def _info(hass: HomeAssistant, path: str, info: imaging.ImageInfo) -> dict[str, Any]:
     return dict(info) | {
-        "path": rel,
-        "view": picture_url(hass, rel, VIEW),
-        "base": picture_url(hass, rel, BASE, crop=False),
+        "path": path,
+        "view": picture_url(hass, path, VIEW),
+        "base": picture_url(hass, path, BASE, crop=False),
     }
 
 
@@ -210,10 +214,9 @@ async def _info(hass: HomeAssistant, box: Shoebox, path: str) -> dict[str, Any]:
 async def ws_info(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
 ) -> None:
-    box = loaded_shoebox(hass)
-    path = await box.canonical(msg["path"])
-    grants_of(hass).require(who_of_connection(connection), SEE, item_resource(path))
-    connection.send_result(msg["id"], await _info(hass, box, path))
+    box, _, path = await _file(hass, connection, msg, SEE)
+    info = await box.run(lambda: imaging.info(box.library.resolve_file(path)))
+    connection.send_result(msg["id"], _info(hass, path, info))
 
 
 @command(
@@ -231,22 +234,13 @@ async def ws_edit(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: _Message
 ) -> None:
     """Save the editor: turn (or set the orientation), then crop as shown, or remove the crop."""
-    box = loaded_shoebox(hass)
-    path = await box.canonical(msg["path"])
-    grants_of(hass).require(who_of_connection(connection), CHANGE, item_resource(path))
-    real = await box.run(box.library.resolve_file, path)
+    box, who, path = await _file(hass, connection, msg, CHANGE)
     crop = tuple(msg["crop"]) if msg["crop"] is not None else None
-    await box.run(
-        partial(imaging.edit, real, msg["rotate"], crop, orientation=msg.get("orientation"))
+    turn, orientation = msg["rotate"], msg.get("orientation")
+    info = await box.edit(
+        who, path, lambda file: imaging.edit(file, turn, crop, orientation=orientation)
     )
-    box.rotations.async_file_changed(box.library.relative(real))
-    connection.send_result(msg["id"], await _info(hass, box, path))
-
-
-async def _modified(box: Shoebox, path: str) -> float:
-    """The file's modification time (seconds), the version folded into its signed URLs."""
-    real = await box.run(box.library.resolve_file, path)
-    return await box.run(os.path.getmtime, real)
+    connection.send_result(msg["id"], _info(hass, path, info))
 
 
 def _filmstrip(hass: HomeAssistant, path: str, version: float) -> list[str]:
@@ -272,16 +266,12 @@ def _filmstrip(hass: HomeAssistant, path: str, version: float) -> list[str]:
     ]
 
 
-async def _poster_url(hass: HomeAssistant, box: Shoebox, path: str, at: float) -> str:
-    """A signed poster URL for the frame at ``at`` seconds, versioned by the file's current mtime so
-    it refreshes after an edit."""
+def _poster_url(hass: HomeAssistant, path: str, at: float, version: float) -> str:
+    """A signed poster URL for the frame at the media time ``at``, on the media timeline
+    (``full=1``) as the editor's filmstrip is, so a trim's window does not matter."""
     width, height = VIDEO_STILL_PREVIEW_SIZE
-    return video_url(
-        hass,
-        path,
-        {"poster": "1", "at": f"{at:.3f}", "size": f"{width}x{height}"},
-        version=await _modified(box, path),
-    )
+    query = {"poster": "1", "full": "1", "at": f"{at:.3f}", "size": f"{width}x{height}"}
+    return video_url(hass, path, query, version=version)
 
 
 @command({vol.Required("type"): "shoebox/video-stills", vol.Required("path"): str})
@@ -291,22 +281,16 @@ async def ws_video_stills(
     """What the video editor needs to open: the clip's played duration, its full media length and
     current trim window (so a trimmed clip can be widened again), its still-image time (or null),
     and the filmstrip of signed frame URLs across the full length. Needs see on the file."""
-    box = loaded_shoebox(hass)
-    path = await box.canonical(msg["path"])
-    grants_of(hass).require(who_of_connection(connection), SEE, item_resource(path))
-    duration, still = await box.video_meta(path)
-    try:
-        full, start, end = await box.media_window(path)
-    except VideoError:  # no readable video track: fall back to the played duration, no window edit
-        full, start, end = duration, 0.0, duration
+    box, _, path = await _file(hass, connection, msg, SEE)
+    clip = await box.clip(path)
     connection.send_result(
         msg["id"],
         {
-            "duration": duration,
-            "media_duration": full,
-            "window": {"start": start, "end": end},
-            "still": still,  # a media time (read with the edit list ignored), on the editor's axis
-            "frames": _filmstrip(hass, path, await _modified(box, path)),
+            "duration": clip.duration,
+            "media_duration": clip.full,
+            "window": {"start": clip.start, "end": clip.end},
+            "still": clip.still,  # a media time (read with the edit list ignored), as the strip
+            "frames": _filmstrip(hass, path, clip.modified),
         },
     )
 
@@ -315,7 +299,7 @@ async def ws_video_stills(
     {
         vol.Required("type"): "shoebox/video-poster",
         vol.Required("path"): str,
-        vol.Required("at"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Required("at"): SECONDS,
     },
 )
 async def ws_video_poster(
@@ -324,16 +308,9 @@ async def ws_video_poster(
     """A signed poster URL for the frame at an exact time (seconds): the live single frame shown
     under the scrubber as the user drags. ``at`` is a media time and ``full=1`` grabs on the media
     timeline, matching the editor's full-length filmstrip. Needs see on the file."""
-    box = loaded_shoebox(hass)
-    path = await box.canonical(msg["path"])
-    grants_of(hass).require(who_of_connection(connection), SEE, item_resource(path))
-    width, height = VIDEO_STILL_PREVIEW_SIZE
-    url = video_url(
-        hass,
-        path,
-        {"poster": "1", "full": "1", "at": f"{msg['at']:.3f}", "size": f"{width}x{height}"},
-        version=await _modified(box, path),
-    )
+    box, _, path = await _file(hass, connection, msg, SEE)
+    version = await box.run(lambda: box.library.resolve_file(path).stat().st_mtime)
+    url = _poster_url(hass, path, msg["at"], version)
     connection.send_result(msg["id"], {"url": url})
 
 
@@ -341,7 +318,7 @@ async def ws_video_poster(
     {
         vol.Required("type"): "shoebox/video-edit",
         vol.Required("path"): str,
-        vol.Required("seconds"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Required("seconds"): SECONDS,
     },
 )
 async def ws_video_edit(
@@ -351,19 +328,11 @@ async def ws_video_edit(
     file, like the picture editor; the edit bumps the file's mtime so poster/thumb/play URLs
     refresh. Returns the time actually set (clamped to the clip), the duration, and a poster of the
     new still."""
-    box = loaded_shoebox(hass)
-    path = await box.canonical(msg["path"])
-    grants_of(hass).require(who_of_connection(connection), CHANGE, item_resource(path))
-    still = await box.set_still(path, msg["seconds"])  # media time on the editor's axis
-    duration, _ = await box.video_meta(path)
-    width, height = VIDEO_STILL_PREVIEW_SIZE
-    poster = video_url(
-        hass,
-        path,
-        {"poster": "1", "full": "1", "at": f"{still:.3f}", "size": f"{width}x{height}"},
-        version=await _modified(box, path),
-    )
-    connection.send_result(msg["id"], {"still": still, "duration": duration, "poster": poster})
+    box, who, path = await _file(hass, connection, msg, CHANGE)
+    still = await box.set_still(who, path, msg["seconds"])  # media time on the editor's axis
+    clip = await box.clip(path)
+    poster = _poster_url(hass, path, still, clip.modified)
+    connection.send_result(msg["id"], {"still": still, "duration": clip.duration, "poster": poster})
 
 
 @command(
@@ -379,15 +348,12 @@ async def ws_video_rotate(
     """Rotate a video's display by the given quarter turns (clockwise, negative anticlockwise),
     losslessly. Needs change on the file; the edit bumps mtime so poster/thumb/play URLs refresh.
     Returns the new rotation in degrees, the duration, and a refreshed poster."""
-    box = loaded_shoebox(hass)
-    path = await box.canonical(msg["path"])
-    grants_of(hass).require(who_of_connection(connection), CHANGE, item_resource(path))
-    rotation = await box.rotate_video(path, msg["turns"])
-    duration, still = await box.video_meta(path)
-    at = min(still if still is not None else duration / 2, duration)
-    poster = await _poster_url(hass, box, path, at)
+    box, who, path = await _file(hass, connection, msg, CHANGE)
+    rotation = await box.rotate_video(who, path, msg["turns"])
+    clip = await box.clip(path)
+    poster = _poster_url(hass, path, clip.poster, clip.modified)
     connection.send_result(
-        msg["id"], {"rotation": rotation, "duration": duration, "poster": poster}
+        msg["id"], {"rotation": rotation, "duration": clip.duration, "poster": poster}
     )
 
 
@@ -395,8 +361,8 @@ async def ws_video_rotate(
     {
         vol.Required("type"): "shoebox/video-trim",
         vol.Required("path"): str,
-        vol.Required("start"): vol.All(vol.Coerce(float), vol.Range(min=0)),
-        vol.Required("end"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Required("start"): SECONDS,
+        vol.Required("end"): SECONDS,
     },
 )
 async def ws_video_trim(
@@ -405,13 +371,10 @@ async def ws_video_trim(
     """Trim a video's playable range to [start, end] seconds, losslessly (the window is clamped to
     the clip). Needs change on the file; the edit bumps mtime so URLs refresh. Returns the new
     playable duration and a refreshed poster."""
-    box = loaded_shoebox(hass)
-    path = await box.canonical(msg["path"])
-    grants_of(hass).require(who_of_connection(connection), CHANGE, item_resource(path))
-    duration = await box.trim_video(path, msg["start"], msg["end"])
-    _duration, still = await box.video_meta(path)
-    at = min(still if still is not None else duration / 2, duration)
-    poster = await _poster_url(hass, box, path, at)
+    box, who, path = await _file(hass, connection, msg, CHANGE)
+    duration = await box.trim_video(who, path, msg["start"], msg["end"])
+    clip = await box.clip(path)
+    poster = _poster_url(hass, path, clip.poster, clip.modified)
     connection.send_result(msg["id"], {"duration": duration, "poster": poster})
 
 

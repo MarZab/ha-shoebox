@@ -303,10 +303,10 @@ def _tiff_with_orientation(tiff: bytes, value: int) -> bytes:
     return body[:4] + struct.pack(bo + "I", len(body)) + body[8:] + new_ifd
 
 
-def set_orientation(path: Path, value: int) -> None:
+def _with_orientation(data: bytes, name: str, value: int) -> bytes:
+    """The JPEG `data` of the file `name` with this orientation."""
     if not 1 <= value <= 8:
         raise ImageError("orientation_range")
-    data = _require_jpeg(path)
     segs, start = _jpeg_segments(data)
     before = list(segs)
     for k, seg in enumerate(segs):
@@ -314,7 +314,7 @@ def set_orientation(path: Path, value: int) -> None:
             try:
                 tiff = _tiff_with_orientation(seg[1][len(EXIF_HEADER) :], value)
             except (struct.error, IndexError, ValueError) as err:
-                raise ImageError("damaged_exif", name=path.name) from err
+                raise ImageError("damaged_exif", name=name) from err
             segs[k] = (seg[0], EXIF_HEADER + tiff)
             break
     else:
@@ -323,7 +323,11 @@ def set_orientation(path: Path, value: int) -> None:
         )
         tiff += b"\x00\x00" + b"\x00\x00\x00\x00"
         segs.insert(_insert_at(segs), (0xE1, EXIF_HEADER + tiff))
-    _write_atomic(path, _jpeg_join(segs, data[start:], before))
+    return _jpeg_join(segs, data[start:], before)
+
+
+def set_orientation(path: Path, value: int) -> None:
+    _write_atomic(path, _with_orientation(_require_jpeg(path), path.name, value))
 
 
 def rotate(path: Path, degrees: int) -> int:
@@ -362,11 +366,10 @@ def _check_box(box: Box) -> None:
         raise ImageError("crop_range")
 
 
-def set_crop(path: Path, box: Box | None) -> None:
-    """Write the crop in fractions of the stored image as XMP; None removes it."""
+def _with_crop(data: bytes, name: str, box: Box | None) -> bytes:
+    """The JPEG `data` of the file `name` with this crop, in fractions of the stored image."""
     if box is not None:
         _check_box(box)
-    data = _require_jpeg(path)
     segs, start = _jpeg_segments(data)
     before = list(segs)
     k = next((k for k, seg in enumerate(segs) if _is_xmp(seg)), None)
@@ -379,7 +382,7 @@ def set_crop(path: Path, box: Box | None) -> None:
         )
     if xmp is None:
         if box is None:
-            return
+            return data
         xmp = _xmp_packet(attrs.format(p="crs"))
     else:
         p = _xmp_prefix(xmp)
@@ -388,7 +391,7 @@ def set_crop(path: Path, box: Box | None) -> None:
         if box is not None:
             m = re.search(r"<rdf:Description\b", xmp)
             if not m:
-                raise ImageError("xmp_unsupported", name=path.name)
+                raise ImageError("xmp_unsupported", name=name)
             if not p:
                 p = "crs"
                 attrs = f' xmlns:crs="{CRS_NS}"' + attrs
@@ -398,11 +401,24 @@ def set_crop(path: Path, box: Box | None) -> None:
         segs.insert(_insert_at(segs), segment)
     else:
         segs[k] = segment
-    _write_atomic(path, _jpeg_join(segs, data[start:], before))
+    return _jpeg_join(segs, data[start:], before)
+
+
+def set_crop(path: Path, box: Box | None) -> None:
+    """Write the crop in fractions of the stored image as XMP; None removes it."""
+    data = _require_jpeg(path)
+    if (edited := _with_crop(data, path.name, box)) != data:
+        _write_atomic(path, edited)
 
 
 def _bounds(a: tuple[float, float], b: tuple[float, float]) -> Box:
     return (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
+
+
+def _stored(orientation: int, box: Box) -> Box:
+    """A box in fractions of the picture as shown, in fractions of the stored image."""
+    a, b = (stored_point(orientation, *corner) for corner in (box[:2], box[2:]))
+    return _bounds(a, b)
 
 
 def crop_shown(path: Path, box: Box | None) -> Box | None:
@@ -415,8 +431,7 @@ def crop_shown(path: Path, box: Box | None) -> Box | None:
         set_crop(path, None)
         return None
     _check_box(box)
-    o = get_orientation(path)
-    stored = _bounds(stored_point(o, box[0], box[1]), stored_point(o, box[2], box[3]))
+    stored = _stored(get_orientation(path), box)
     set_crop(path, stored)
     return stored
 
@@ -465,20 +480,15 @@ def edit(
 ) -> ImageInfo:
     """One editor save: turn by `rotate_by` degrees clockwise (or set `orientation`), then set the
     crop in fractions of the picture as shown after that turn, or remove it (None)."""
-    original = _require_jpeg(path)
+    data = _require_jpeg(path)
     if box is not None:
         _check_box(box)
-    try:
-        if orientation is not None:
-            if orientation != get_orientation(path):
-                set_orientation(path, orientation)
-        elif rotate_by % 360:
-            rotate(path, rotate_by)
-        crop_shown(path, box)
-    except Exception:
-        if path.read_bytes() != original:  # the turn was written: a failed crop takes it back
-            _write_atomic(path, original)
-        raise
+    current = info(path)["orientation"]  # refuses what could not be shown after the edit
+    turned = orientation if orientation is not None else rotated(current, rotate_by)
+    edited = data if turned == current else _with_orientation(data, path.name, turned)
+    edited = _with_crop(edited, path.name, None if box is None else _stored(turned, box))
+    if edited != data:  # both changes in one write, so a crop that fails leaves no turn behind
+        _write_atomic(path, edited)
     return info(path)
 
 

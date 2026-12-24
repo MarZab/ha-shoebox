@@ -17,8 +17,8 @@ from .const import (
     CONF_PATTERNS,
     CONF_SHOW_IN_SIDEBAR,
     ORDER_PATH,
-    SUBENTRY_ROTATION,
 )
+from .runtime import rotations_of
 
 TO_REDACT = {CONF_FOLDERS, CONF_PATTERNS, "file", "entity_picture"}
 """Media folder names, rotation patterns (which name folders) and the picture a rotation's image
@@ -31,20 +31,19 @@ async def _data(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> dict[str, Any
     shoebox = entry.runtime_data
     files, size = await hass.async_add_executor_job(shoebox.cache.usage)
     rotations = []
-    for sub in entry.subentries.values():
-        if sub.subentry_type == SUBENTRY_ROTATION:
-            state = shoebox.rotations.state(sub.subentry_id)
-            rotations.append(
-                {
-                    "subentry_id": sub.subentry_id,
-                    "pattern_count": len(sub.data.get(CONF_PATTERNS, [])),
-                    "order": sub.data.get(CONF_ORDER, ORDER_PATH),
-                    "position": state.position,
-                    "count": state.count,
-                    "shown_count": len(state.shown),
-                    "updated": state.updated,
-                }
-            )
+    for rotation_id, sub in rotations_of(entry).items():
+        state = shoebox.rotations.state(rotation_id)
+        rotations.append(
+            {
+                "subentry_id": rotation_id,
+                "pattern_count": len(sub.data.get(CONF_PATTERNS, [])),
+                "order": sub.data.get(CONF_ORDER, ORDER_PATH),
+                "position": state.position,
+                "count": state.count,
+                "shown_count": len(state.shown),
+                "updated": state.updated,
+            }
+        )
     options = entry.options
     return {
         "options": {
