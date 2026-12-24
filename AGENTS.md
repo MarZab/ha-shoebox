@@ -62,23 +62,10 @@ Testing policy:
 
 Also: no network and no sleeping; a bug fix starts with a failing test. The panel's pure helpers, its main view, the upload queue, the picture viewer with its crop, the video editor and the grant editor have Vitest tests in `frontend/test/shoebox/` (`mise run frontend:test`); the rest is checked with `mise run dev:panel` and the checklist in docs/development.md.
 
-## Backlog
+## Working on a change
 
-Work is tracked with the `backlog` CLI in `backlog/`; edit tasks through the CLI.
-
-```bash
-backlog task list --plain
-backlog task <id> --plain
-backlog task edit <id> -s "In Progress" -a @agent
-backlog task edit <id> --check-ac 1 --notes "…"
-backlog task edit <id> -s Done
-backlog task create "Title" -d "…" --ac "…" -l <label> -m <milestone>
-```
-
-- One task at a time; one commit per task.
-- Done means every acceptance criterion checked and `mise run check` passing. A closed task is removed once its work is merged; Git keeps it.
-- Something new turns up: create a task instead of widening the current one.
-- A design choice goes in docs/architecture.md with its reason. A change users can see updates README.md or docs/ in the same task.
+- One change at a time; done means `mise run check` passes. Something new that turns up is reported, not added to the change at hand.
+- A design choice goes in docs/architecture.md with its reason. A change users can see updates README.md or docs/ with it.
 
 ## Hard rules
 
