@@ -66,7 +66,6 @@ const VIEW_ICONS: Record<View, string> = { auto: mdiAlphaABoxOutline, grid: mdiG
 
 export class ShoeboxPanel extends KitPanel implements Host {
   static properties = {
-    narrow: { type: Boolean, reflect: true },
     _folder: { state: true },
     _items: { state: true },
     _titles: { state: true },
@@ -150,6 +149,7 @@ export class ShoeboxPanel extends KitPanel implements Host {
       #drop div { margin-bottom: calc(var(--ha-space-6, 24px) + var(--safe-area-inset-bottom, 0px)); padding: 12px 20px; border-radius: var(--ha-border-radius-pill, 999px);
         background: var(--primary-color); color: var(--text-primary-color); font-weight: var(--ha-font-weight-medium, 500); box-shadow: var(--ha-box-shadow-m, 0 2px 6px rgba(0,0,0,.3)); }
       #uploads { position: fixed; z-index: 4; right: var(--ha-space-4, 16px); bottom: calc(var(--ha-space-4, 16px) + var(--safe-area-inset-bottom, 0px)); width: 360px; max-width: calc(100vw - 32px); }
+      :host([uploads]) { --kit-toast-top: 64px; } /* over the list's place at the bottom */
       :host([narrow]) #uploads { right: 8px; left: 8px; width: auto; max-width: none; }
       #uploads .card { max-height: 50vh; display: flex; flex-direction: column; box-shadow: var(--ha-box-shadow-l, 0 4px 12px rgba(0, 0, 0, 0.2)); }
       .up-head { display: flex; align-items: center; min-height: 48px; padding: 4px 4px 4px 16px; font-weight: var(--ha-font-weight-medium, 500); border-bottom: 1px solid var(--divider-color); }
@@ -166,7 +166,6 @@ export class ShoeboxPanel extends KitPanel implements Host {
     `,
   ];
 
-  declare narrow: boolean;
   declare _folder: string;
   declare _items: Item[];
   declare _titles: Record<string, string>;
@@ -197,7 +196,10 @@ export class ShoeboxPanel extends KitPanel implements Host {
   private _reloadTimer?: ReturnType<typeof setTimeout>;
   private _reloadDue = false; // a reload asked for shortly before or while the panel was detached
   private readonly _queue = new UploadQueue(this, {
-    changed: () => (this._uploads = [...this._queue.items]),
+    changed: () => {
+      this._uploads = [...this._queue.items];
+      this.toggleAttribute("uploads", this._uploads.length > 0);
+    },
     uploaded: ({ folder }) => {
       if (folder === this._folder || parent(folder) === this._folder) this._reloadSoon(400);
     },
@@ -256,11 +258,11 @@ export class ShoeboxPanel extends KitPanel implements Host {
   }
 
   toast(message: string): void {
-    this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
+    this.showToast({ text: message });
   }
 
   fail(err: unknown): void {
-    this.toast(this.t("error", { message: messageOf(err) }));
+    this.showToast({ text: this.t("error", { message: messageOf(err) }), error: true });
   }
 
   reload(): Promise<void> {

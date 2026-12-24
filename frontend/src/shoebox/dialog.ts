@@ -9,6 +9,7 @@ import { mdiClose, mdiFolderHomeOutline, mdiFolderOutline } from "@mdi/js";
 import { css, type CSSResultGroup, html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 
 import { alertBox, commonStyles, type Field, type Host, iconButton, messageOf, valueOf } from "./common.js";
+import { setModalOpen } from "../kit/index.js";
 import { type Item, moveAllowed } from "./files.js";
 
 export type DialogWidth = "small" | "medium" | "large";
@@ -99,7 +100,10 @@ export abstract class ShoeboxDialog extends LitElement {
     // opened after the first frame, so it shows with Home Assistant's animation
     requestAnimationFrame(() => {
       const d = this.dialog;
-      if (d) d.open = true;
+      if (d) {
+        setModalOpen(d, true);
+        d.open = true;
+      }
     });
   }
 
@@ -121,6 +125,11 @@ export abstract class ShoeboxDialog extends LitElement {
       this._busy = false;
     }
   };
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this.dialog) setModalOpen(this.dialog, false);
+  }
 
   private _gone(): void {
     if (!this.isConnected) return;

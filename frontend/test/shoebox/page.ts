@@ -2,6 +2,8 @@
 
 import type { LitElement } from "lit";
 
+import type { KitPanel } from "../../src/kit/kit-panel.js";
+
 export const $ = <T extends Element = HTMLElement>(el: LitElement, sel: string) => el.shadowRoot!.querySelector<T>(sel);
 export const $$ = (el: LitElement, sel: string) => [...el.shadowRoot!.querySelectorAll<HTMLElement>(sel)];
 export const text = (n: Element | null) => (n?.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -11,10 +13,14 @@ export function press(target: Element, key: string, shiftKey = false): void {
   target.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, composed: true, cancelable: true }));
 }
 
-/** The notifications the panel asks Home Assistant to show, from now on. */
-export function toasts(panel: LitElement): string[] {
+/** The messages the panel shows, from now on. */
+export function toasts(panel: KitPanel): string[] {
   const shown: string[] = [];
-  panel.addEventListener("hass-notification", (ev) => shown.push((ev as CustomEvent<{ message: string }>).detail.message));
+  const show = panel.showToast.bind(panel);
+  panel.showToast = (toast) => {
+    shown.push(toast.text);
+    show(toast);
+  };
   return shown;
 }
 

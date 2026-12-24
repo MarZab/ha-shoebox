@@ -4,6 +4,8 @@ All notable changes to Shoebox are listed here. Versions follow [Semantic Versio
 
 ## Unreleased
 
+- **Messages can be closed while a dialog is open**, and errors are red. They show at the top
+  while the upload list is open.
 - **Paths name exactly one file**: a space at the start or end of a path is part of the name.
   Deleting, renaming, moving or editing `a.jpg ` (with a space) no longer acts on `a.jpg`.
 - Renaming to a name that starts with a dot, creating such a folder, and creating a folder in or

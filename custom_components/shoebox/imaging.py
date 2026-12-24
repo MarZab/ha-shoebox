@@ -28,7 +28,6 @@ from PIL import Image, ImageEnhance
 import pillow_heif
 
 from ._kit.imaging import (
-    _NO_LENGTH,
     CROP_FIELDS,
     CRS_NS,
     EXIF_HEADER,
@@ -36,22 +35,23 @@ from ._kit.imaging import (
     JPEG_QUALITY,
     MAX_PIXELS,
     ORIENTATION_TAG,
+    STANDALONE_MARKERS,
     XMP_HEADER,
     Box as Box,  # re-exported: the rest of the integration's picture types come from here
     Fit as Fit,
-    _is_exif,
-    _is_xmp,
-    _jpeg_segments,
-    _valid_orientation,
-    _xmp_prefix,
+    crs_prefix,
     get_crop,
     get_orientation,
+    is_exif,
+    is_xmp,
+    jpeg_segments,
     prepare,
     rotated,
     shown_point,
     stored_point,
+    valid_orientation,
 )
-from ._kit.variants import ImageError as PictureError, _unreadable
+from ._kit.variants import ImageError as PictureError, picture_unreadable
 from .errors import ImageError
 
 pillow_heif.register_heif_opener()
@@ -183,7 +183,7 @@ class ImageInfo(TypedDict):
 
 
 def _seg_bytes(seg: tuple[int, bytes]) -> int:
-    return 2 if seg[0] in _NO_LENGTH else 4 + len(seg[1])
+    return 2 if seg[0] in STANDALONE_MARKERS else 4 + len(seg[1])
 
 
 def _mpf_index(segs: list[tuple[int, bytes]]) -> int | None:
@@ -237,7 +237,7 @@ def _jpeg_join(
     out = bytearray(b"\xff\xd8")
     for marker, payload in segs:
         out += bytes((0xFF, marker))
-        if marker not in _NO_LENGTH:
+        if marker not in STANDALONE_MARKERS:
             if len(payload) + 2 > 0xFFFF:
                 raise ImageError("metadata_too_large")
             out += struct.pack(">H", len(payload) + 2) + payload
@@ -247,7 +247,7 @@ def _jpeg_join(
 def _insert_at(segs: list[tuple[int, bytes]]) -> int:
     """Where a new APP1 goes: after JFIF (APP0) and an existing Exif APP1."""
     i = 0
-    while i < len(segs) and (segs[i][0] == 0xE0 or _is_exif(segs[i])):
+    while i < len(segs) and (segs[i][0] == 0xE0 or is_exif(segs[i])):
         i += 1
     return i
 
@@ -307,10 +307,10 @@ def _with_orientation(data: bytes, name: str, value: int) -> bytes:
     """The JPEG `data` of the file `name` with this orientation."""
     if not 1 <= value <= 8:
         raise ImageError("orientation_range")
-    segs, start = _jpeg_segments(data)
+    segs, start = jpeg_segments(data)
     before = list(segs)
     for k, seg in enumerate(segs):
-        if _is_exif(seg):
+        if is_exif(seg):
             try:
                 tiff = _tiff_with_orientation(seg[1][len(EXIF_HEADER) :], value)
             except (struct.error, IndexError, ValueError) as err:
@@ -370,9 +370,9 @@ def _with_crop(data: bytes, name: str, box: Box | None) -> bytes:
     """The JPEG `data` of the file `name` with this crop, in fractions of the stored image."""
     if box is not None:
         _check_box(box)
-    segs, start = _jpeg_segments(data)
+    segs, start = jpeg_segments(data)
     before = list(segs)
-    k = next((k for k, seg in enumerate(segs) if _is_xmp(seg)), None)
+    k = next((k for k, seg in enumerate(segs) if is_xmp(seg)), None)
     xmp = segs[k][1][len(XMP_HEADER) :].decode("utf-8", "replace") if k is not None else None
     attrs = ""
     if box is not None:
@@ -385,9 +385,9 @@ def _with_crop(data: bytes, name: str, box: Box | None) -> bytes:
             return data
         xmp = _xmp_packet(attrs.format(p="crs"))
     else:
-        p = _xmp_prefix(xmp)
+        p = crs_prefix(xmp)
         if p:
-            xmp = _xmp_without_crop(xmp, p)
+            xmp = _xmp_without_crop(xmp, re.escape(p))
         if box is not None:
             m = re.search(r"<rdf:Description\b", xmp)
             if not m:
@@ -459,9 +459,9 @@ def info(path: Path) -> ImageInfo:
             fmt = im.format
             # Reading a PNG's EXIF decodes the whole picture: not for huge ones
             huge = fmt not in JPEG_FORMATS and w * h > MAX_PIXELS
-            o = 1 if huge else _valid_orientation(im.getexif().get(ORIENTATION_TAG, 1))
+            o = 1 if huge else valid_orientation(im.getexif().get(ORIENTATION_TAG, 1))
     except Exception as err:  # Pillow raises several kinds for unreadable files
-        raise _unreadable(path, err) from err
+        raise picture_unreadable(path, err) from err
     if o >= 5:
         w, h = h, w
     crop = crop_as_shown(path)
