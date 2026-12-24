@@ -88,5 +88,4 @@ The panel screenshot in the README shows real photos: `uv run python tools/scrip
 | `tools/` (the rest) | Shoebox's own: the sandbox task (`tools/tasks/`), the dev Home Assistant's media and configuration, sample media, screenshot photos and brand icon scripts (`tools/scripts/`) |
 | `.dev/` | the local Home Assistant's configuration and screenshots (not in Git) |
 | `tools/sandbox/` | the sandbox's kit (`sbxenv.yaml`) |
-| `backlog/` | tasks and milestones ([Backlog.md](https://github.com/MrLesk/Backlog.md)) |
 | `.github/workflows/` | CI, validation, releases |

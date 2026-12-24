@@ -1,14 +1,15 @@
 // <shoebox-panel> (src/shoebox-panel.ts): listing, the address, search and the delete
-// confirmation, against a fake Home Assistant.
+// confirmation, reconnecting, against a fake Home Assistant.
 
 import type { LitElement } from "lit";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../../src/shoebox-panel.js";
 import type { ShoeboxPanel } from "../../src/shoebox-panel.js";
 import type { Item } from "../../src/shoebox/files.js";
 import type { WsMessage } from "../../src/kit/types.js";
 import { fakeHass, type FakeHass, mount, settle } from "../kit/fake-hass.js";
+import { $, $$, text } from "./page.js";
 
 const TITLES = { local: "media" };
 const FOLDER: Item[] = [
@@ -49,9 +50,6 @@ async function panel(
   return el;
 }
 
-const $ = <T extends Element = HTMLElement>(el: LitElement, sel: string) => el.shadowRoot!.querySelector<T>(sel);
-const $$ = (el: LitElement, sel: string) => [...el.shadowRoot!.querySelectorAll<HTMLElement>(sel)];
-const text = (n: Element | null) => (n?.textContent ?? "").replace(/\s+/g, " ").trim();
 const browsed = () => hass.calls.filter((c) => c.type === "shoebox/browse").map((c) => c.path);
 
 /** The values of a tile's ⋮ menu. */
@@ -187,5 +185,38 @@ describe("shoebox-panel", () => {
     expect(text($(el, "wa-callout"))).toBe("No such folder");
     expect(text($(el, ".crumbs a"))).toBe("Media");
     expect($(el, '[data-v="upload"]')).toBeNull();
+  });
+
+  it("lists again when the connection is back, in place of an error from while it was gone", async () => {
+    let connected = false;
+    const el = await panel("/folder/local", {
+      "shoebox/browse": (msg) => {
+        if (!connected) throw { code: "connection_lost", message: "Connection lost" };
+        return { items: FOLDER, titles: TITLES, path: msg.path, write: true, sharing: [] };
+      },
+    });
+    expect(text($(el, "wa-callout"))).toBe("Connection lost");
+    connected = true;
+    hass.emit("ready");
+    await settle(el);
+    expect($(el, "wa-callout")).toBeNull();
+    expect($$(el, ".tile")).toHaveLength(3);
+  });
+
+  it("lists a changed file again once it is back, when Home Assistant detached it meanwhile", async () => {
+    const el = await panel();
+    const before = browsed().length;
+    vi.useFakeTimers();
+    try {
+      el.refreshThumb();
+      el.remove();
+      vi.advanceTimersByTime(1000);
+      expect(browsed().length).toBe(before);
+      document.body.append(el);
+      vi.advanceTimersByTime(1000);
+      expect(browsed().length).toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

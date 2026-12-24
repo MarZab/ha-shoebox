@@ -102,8 +102,15 @@ export class ShoeboxCrop extends LitElement {
   async rotate(degrees: number): Promise<void> {
     if (this._value) this._value = rotateBox(this._value, degrees);
     this._turn = (this._turn + degrees + 360) % 360;
-    if (!this._source.complete) await new Promise((ok) => this._source.addEventListener("load", ok, { once: true }));
+    if (!this._source.complete) {
+      // also when it cannot be loaded: the viewer's buttons wait for this turn
+      await new Promise((ok) => {
+        this._source.addEventListener("load", ok, { once: true });
+        this._source.addEventListener("error", ok, { once: true });
+      });
+    }
     const { naturalWidth: w, naturalHeight: h } = this._source;
+    if (!w || !h) return; // it did not load: there is nothing to draw, and the turn counts
     const quarter = this._turn % 180 !== 0;
     const canvas = document.createElement("canvas");
     canvas.width = quarter ? h : w;

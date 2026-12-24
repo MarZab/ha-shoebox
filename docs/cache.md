@@ -12,7 +12,7 @@ The cache holds only derived data: clearing it loses nothing.
 
 The [cache size option](configuration.md#options) (512 MB by default) limits it. When the cache grows past the limit, the pictures used least recently are removed.
 
-Size **0** turns the cache off: nothing is stored, and pictures are prepared on every request. That costs CPU on every view, which a small host notices with thumbnails and large pictures.
+Size **0** turns the cache off: nothing is stored, and pictures are prepared on every request. That costs CPU on every view, which a small host notices with thumbnails and large pictures. Only a video being played is still kept in the folder while it plays, and for ten minutes after, because a player asks for it in many parts.
 
 ## Backups
 

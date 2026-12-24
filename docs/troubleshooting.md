@@ -11,7 +11,7 @@ My media (`local`) is `/media` on Home Assistant OS and in the container.
 
 - Before its first **Next**, a rotation has no picture: press its Next button once.
 - Its patterns may select no pictures. The rotation's `count` attribute is 0; check the patterns with the preview in **Settings → Devices & services → Shoebox Media Manager → the rotation's gear**. See [patterns](rotations.md#patterns).
-- Only pictures count, by their extension. A video or a file without a picture extension is never shown.
+- Only pictures and videos count, by their extension; a video shows as a still. Other files, and files without an extension, are never shown.
 - Files and folders whose names are not valid UTF-8 (often from old Windows or camera software) are skipped everywhere, with a warning in the log naming them. Rename them, for example over Samba.
 
 ## A picture shows sideways or uncropped elsewhere
@@ -36,6 +36,7 @@ Paths start with the name of a media folder: `local` is My media, so a picture t
 - **403**: the `token` in the URL is not the image entity's current or previous one, or belongs to another rotation's entity. A device should read it from the entity's `entity_picture` each time it changes: see the [ESPHome example](displays.md#esphome).
 - **404**: the entity ID is not a Shoebox rotation image, or the rotation has no picture yet.
 - **400**: `width` or `height` is outside 1 to 4096, or `fit` is not `cover` or `contain`.
+- **500**, **503**: Home Assistant could not read or prepare the file (the answer says why), or Shoebox is not loaded.
 
 ## The panel is missing
 

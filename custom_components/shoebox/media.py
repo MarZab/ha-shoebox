@@ -9,14 +9,22 @@ from __future__ import annotations
 
 import bisect
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 import errno
+import json
 import logging
 import os
 from pathlib import Path
 import random
 import re
+import secrets
 import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
 from typing import Final, Literal
 
 from .errors import MediaError
@@ -80,11 +88,12 @@ def resolve(root: Path, path: str, *, allow_root: bool = False) -> Path:
 
     ".." is refused outright, and so is a path that is itself a symbolic link: deleting or moving it
     would act on its target. Links in the folders on the way are followed, and the result must still
-    be below the root. The path need not exist.
+    be below the root. The path need not exist. It is taken as given: "a.jpg " is another file than
+    "a.jpg".
     """
     if not isinstance(path, str) or "\0" in path:
         raise MediaError("invalid_path")
-    p = Path(path.strip())
+    p = Path(path)
     if ".." in p.parts:
         raise MediaError("parent_not_allowed", path=path)
     root_real = os.path.realpath(root)
@@ -106,10 +115,34 @@ def relative(root: Path, real: Path) -> str:
     return Path(real).relative_to(os.path.realpath(root)).as_posix()
 
 
+def _is_hidden(name: str) -> bool:
+    return name.startswith(".")
+
+
+def _is_utf8(name: str) -> bool:
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _check_name(name: str) -> str:
+    """A name for something new: valid, and one that listings show (_shown_name)."""
     if not name or name in (".", "..") or "/" in name or "\0" in name or name != name.strip():
         raise MediaError("invalid_name", name=name)
+    if _is_hidden(name):
+        raise MediaError("hidden_name", name=name)
+    if not _is_utf8(name):
+        raise MediaError("invalid_name", name=ascii(name))
     return name
+
+
+def check_shown(root: Path, folder: Path) -> None:
+    """Refuse to put something new into a resolved folder that is hidden, or in a hidden one."""
+    for part in folder.relative_to(os.path.realpath(root)).parts:
+        if _is_hidden(part):
+            raise MediaError("hidden_name", name=part)
 
 
 # ---------------------------------------------------------------- listing and patterns
@@ -134,13 +167,26 @@ _LOGGER = logging.getLogger(__name__)
 _reported: set[str] = set()
 
 
+# Where a move to another file system copies to. The token is this process's own: a folder with
+# another one is what a crash or a power cut left of a move.
+_MOVING: Final = ".move-"
+_MOVING_NOW: Final = f"{_MOVING}{secrets.token_hex(4)}-"
+
+
 def _shown_name(dirpath: str, name: str) -> bool:
     """Whether a name is listed: not hidden, and valid UTF-8 (JSON and URLs need that)."""
-    if name.startswith("."):
+    if _is_hidden(name):
+        if name.startswith(_MOVING) and not name.startswith(_MOVING_NOW):
+            full = os.path.join(dirpath, name)
+            if full not in _reported:
+                _reported.add(full)
+                _LOGGER.warning(
+                    "%r is left of a move that was interrupted. Shoebox keeps it: check that the"
+                    " files in it are also where they were moved from, then delete it",
+                    full,
+                )
         return False
-    try:
-        name.encode("utf-8")
-    except UnicodeEncodeError:
+    if not _is_utf8(name):
         full = os.path.join(dirpath, name)
         if full not in _reported:
             _reported.add(full)
@@ -269,12 +315,72 @@ def matches(pattern: str, path: str) -> bool:
     return bool(_finder(pattern)(path))
 
 
+# Python's re cannot be stopped inside a match and holds the GIL meanwhile, so a pattern that
+# backtracks badly would stop all of Home Assistant. Another process can be stopped: it tries the
+# patterns first, and the kernel ends it when it has used this much processor time.
+SLOW_MATCH_S: Final = 1.0
+_TRY_PATTERNS: Final = """
+import json, re, signal, sys
+seconds, patterns, paths = json.load(sys.stdin)
+signal.signal(signal.SIGVTALRM, signal.SIG_DFL)
+signal.setitimer(signal.ITIMER_VIRTUAL, seconds)
+for pattern in patterns:
+    search = re.compile(pattern).search
+    for path in paths:
+        search(path)
+"""
+_TRY_TIMEOUT_S: Final = 20  # by the clock, for a busy host; ends the process in any case
+
+
+def _may_backtrack(pattern: str) -> bool:
+    """Any regular expression, and a glob with more stars than are known to be fast: at most one
+    "**" and three stars in all ("local/**", "a/**/b/*"). What such a glob tries grows with the path
+    times the square of a name's length, which file systems keep to 255 bytes: 30 ms for the worst
+    path of 4000 characters. A second "**" is not bounded by the names."""
+    if pattern.startswith("re:"):
+        return True
+    wide = pattern.count("**")
+    return wide > 1 or pattern.count("*") - wide > 3
+
+
+def check_speed(patterns: Iterable[str], paths: Sequence[str]) -> None:
+    """Refuse patterns that take more than SLOW_MATCH_S together to match these paths.
+
+    Blocks for as long as the try takes, without holding the GIL: call it in the executor.
+    """
+    bare = [p.removeprefix("!") for p in patterns]
+    tried = [compile_pattern(p).pattern for p in bare if _may_backtrack(p)]
+    if not tried or not paths:
+        return
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-S", "-c", _TRY_PATTERNS],
+            input=json.dumps([SLOW_MATCH_S, tried, paths]).encode(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=_TRY_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as err:
+        raise MediaError("slow_pattern") from err
+    except OSError as err:  # the process did not start
+        raise MediaError("pattern_not_tried", error=err.strerror or type(err).__name__) from err
+    if done.returncode == -signal.SIGVTALRM:
+        raise MediaError("slow_pattern")
+    if done.returncode:
+        _LOGGER.error("Trying a pattern failed: %s", done.stderr.decode(errors="replace").strip())
+        raise MediaError("pattern_not_tried", error=f"exit status {done.returncode}")
+
+
 def select(entries: Iterable[Entry], pattern: str, type_: str = "all") -> list[Entry]:
+    """The entries of a type that a pattern selects. The pattern may come from any caller, so one
+    that is slow on these entries is refused."""
     if type_ not in TYPES:
         raise MediaError("invalid_type", types=", ".join(TYPES))
-    rx = compile_pattern(pattern)
-    find = rx.search if pattern.startswith("re:") else rx.match
-    return [e for e in entries if (type_ in ("all", e.type)) and find(e.path)]
+    find = _finder(pattern)
+    typed = [e for e in entries if type_ in ("all", e.type)]
+    check_speed([pattern], [e.path for e in typed])
+    return [e for e in typed if find(e.path)]
 
 
 def select_pictures(entries: Sequence[Entry], patterns: Sequence[str]) -> list[str]:
@@ -297,7 +403,8 @@ def select_pictures(entries: Sequence[Entry], patterns: Sequence[str]) -> list[s
 
 
 def check_pattern(pattern: str) -> None:
-    """Refuse a pattern that is not valid, also after a leading "!"."""
+    """Refuse a pattern that is not valid, also after a leading "!". Not how long it takes:
+    that depends on the paths (check_speed)."""
     compile_pattern(pattern.removeprefix("!"))
 
 
@@ -355,6 +462,12 @@ def create_folder(root: Path, path: str) -> str:
     target = resolve(root, path)
     if target.exists() and not target.is_dir():
         raise MediaError("exists_not_folder", path=path)
+    level, new, top = target, False, Path(os.path.realpath(root))
+    while level != top and not level.exists():
+        _check_name(level.name)
+        level, new = level.parent, True
+    if new:
+        check_shown(root, level)
     target.mkdir(parents=True, exist_ok=True)
     return relative(root, target)
 
@@ -377,8 +490,103 @@ def move_resolved(
 def _move_to_free(src: Path, target: Path, show: Callable[[Path], str]) -> None:
     """Move src to target only if nothing is there, also when something arrives meanwhile.
 
+    To another file system it is copied first, into a hidden folder of its own next to the target.
+    Only a complete copy gets the target's name, and only then is the original removed: a copy that
+    fails is taken away and the original is untouched. When removing the original fails, part of it
+    may be gone already, so the copy stays. What was added to the original or changed in it since
+    it was copied is only there: it stays there (_remove_copied). So does an upload under way,
+    which ends in the folder it began in.
+    """
+    try:
+        _rename_to_free(src, target, show)
+        return
+    except OSError as err:
+        if err.errno != errno.EXDEV:
+            raise
+    with tempfile.TemporaryDirectory(
+        prefix=_MOVING_NOW, dir=target.parent, ignore_cleanup_errors=True
+    ) as tmp:
+        copy = Path(tmp, src.name)
+        copied = {str(src): os.lstat(src)}
+
+        def note(folder: str, names: list[str]) -> set[str]:
+            """copytree asks this what to leave out of a folder before it copies it."""
+            uploads = {n for n in names if n.startswith(".upload-") and n.endswith(".tmp")}
+            for name in names:
+                if name not in uploads:
+                    path = os.path.join(folder, name)
+                    copied[path] = os.lstat(path)
+            return uploads
+
+        if src.is_dir():
+            shutil.copytree(src, copy, symlinks=True, ignore=note, copy_function=_copy_synced)
+            for folder, _, _ in os.walk(copy):
+                _sync(folder)
+        else:
+            _copy_synced(src, copy)
+        _rename_to_free(copy, target, show)
+    _sync(target.parent)  # the copy and its name are on the disk before the original goes
+    if not _remove_copied(copied):
+        _LOGGER.warning(
+            "Moved %s to %s, but files were added or changed there meanwhile: those stay",
+            show(src),
+            show(target),
+        )
+
+
+def _copy_synced(src: str | Path, dst: str | Path) -> None:
+    shutil.copy2(src, dst)
+    _sync(dst)
+
+
+def _sync(path: str | Path) -> None:
+    """Have a file, or a folder's list of names, written to the disk. Some file systems, network
+    shares above all, do not offer that, mostly for folders: then it is left to them. A disk that
+    fails or is full is an error."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as err:
+        if err.errno in (errno.EIO, errno.ENOSPC, errno.EDQUOT):
+            raise
+
+
+def _remove_copied(copied: dict[str, os.stat_result]) -> bool:
+    """Remove what was copied, as it was just before (each folder comes before what is in it), and
+    nothing else; whether that was everything."""
+    everything = True
+    for path, before in reversed(copied.items()):
+        try:
+            if stat.S_ISDIR(before.st_mode):
+                os.rmdir(path)
+                continue
+            now = os.lstat(path)
+            if _content(now) == _content(before):
+                os.unlink(path)
+            else:
+                everything = False
+        except FileNotFoundError:
+            continue
+        except OSError as err:
+            if err.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                raise
+            everything = False
+    return everything
+
+
+def _content(st: os.stat_result) -> tuple[int, int, int]:
+    return stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns
+
+
+def _rename_to_free(src: Path, target: Path, show: Callable[[Path], str]) -> None:
+    """Rename within a file system, never replacing anything.
+
     The name is claimed first with an empty file or folder (creating one fails if the name is
-    taken), then the move replaces that placeholder and nothing else.
+    taken), then the rename replaces that placeholder and nothing else. A rename that fails gives
+    the name back.
     """
     is_dir = src.is_dir()
     try:
@@ -390,16 +598,10 @@ def _move_to_free(src: Path, target: Path, show: Callable[[Path], str]) -> None:
         raise MediaError("already_exists", path=show(target)) from err
     try:
         os.rename(src, target)
-    except OSError as err:
-        if err.errno != errno.EXDEV:  # not another file system: give the name back
+    except OSError:
+        with suppress(OSError):  # a folder something arrived in stays
             (os.rmdir if is_dir else os.unlink)(target)
-            raise
-        if is_dir:  # another file system: copy into the placeholder, then remove the original
-            shutil.copytree(src, target, symlinks=True, dirs_exist_ok=True)
-            shutil.rmtree(src)
-        else:
-            shutil.copy2(src, target)
-            src.unlink()
+        raise
 
 
 def rename(root: Path, path: str, name: str) -> str:

@@ -45,6 +45,15 @@ MAX_SIDE: Final = 4096
 MAX_UPLOAD_BYTES: Final = 200 * 1024 * 1024
 # Pictures prepared at the same time; more requests wait, so thumbnails cannot exhaust a small host
 CONCURRENT_RENDERS: Final = 2
+# Videos transcoded for playing at the same time. A limit of their own: one can take minutes, and
+# pictures must not wait for it
+CONCURRENT_TRANSCODES: Final = 2
+# A video being played is kept as a file of its own, so the many Range requests of a player need one
+# transcode whatever the cache keeps: for this long after the last request, at most this many
+PLAYING_LIFETIME_S: Final = 10 * 60
+MAX_PLAYING: Final = 4
+# The largest motion frame the kit's video feature makes
+MAX_MOTION_SIDE: Final = 1280
 
 SUBENTRY_ROTATION: Final = "rotation"
 CONF_PATTERNS: Final = "patterns"

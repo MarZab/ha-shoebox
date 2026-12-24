@@ -4,6 +4,7 @@ touch. Automations (no user) are the grants' "automations"."""
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Final
 
 from homeassistant.core import (
@@ -21,7 +22,7 @@ from . import imaging, media
 from ._kit.access import Who, async_who_of_context
 from ._kit.services import Service, async_register, service
 from .const import DOMAIN
-from .grants import CHANGE, folder_resource, grants_of, item_resource
+from .grants import CHANGE, grants_of, parent
 from .runtime import Shoebox, loaded_shoebox
 
 FRACTION: Final = vol.All(vol.Coerce(float), vol.Range(min=0, max=1))
@@ -71,11 +72,10 @@ async def _who(call: ServiceCall) -> Who:
     return await async_who_of_context(call.hass, call.context)
 
 
-async def _changeable(call: ServiceCall, box: Shoebox, path: str) -> str:
-    """The canonical path of a file or folder the caller may change (rename, delete, edit)."""
-    rel = await box.canonical(path)
-    grants_of(call.hass).require(await _who(call), CHANGE, item_resource(rel))
-    return rel
+async def _changeable(call: ServiceCall, box: Shoebox) -> tuple[Who, str]:
+    """The caller, and the canonical path of what they ask to change and may."""
+    who = await _who(call)
+    return who, await box.allowed(who, CHANGE, call.data["path"])
 
 
 async def _list(call: ServiceCall) -> ServiceResponse:
@@ -88,67 +88,54 @@ async def _list(call: ServiceCall) -> ServiceResponse:
 
 async def _create_folder(call: ServiceCall) -> ServiceResponse:
     box = _shoebox(call)
-    await _changeable(call, box, call.data["path"])
+    await _changeable(call, box)
     return {"path": await box.run(box.library.create_folder, call.data["path"])}
 
 
 async def _move(call: ServiceCall) -> ServiceResponse:
     """Needs change where it comes from and where it goes (also in another media folder)."""
     box = _shoebox(call)
-    old = await _changeable(call, box, call.data["path"])
-    to = await box.canonical(call.data["to"], allow_folder=True)
-    grants_of(call.hass).require(await _who(call), CHANGE, folder_resource(to))
-    new = await box.run(box.library.move, old, to)
-    box.rotations.async_paths_moved(old, new)
-    await grants_of(call.hass).async_paths_moved(old, new)
-    return {"path": new}
+    who, old = await _changeable(call, box)
+    into = await box.allowed(who, CHANGE, call.data["to"], folder=True)
+    move, to = partial(box.library.move, old, into), f"{into}/{old.rpartition('/')[2]}"
+    return {"path": await box.relocate(who, old, move, to=to, into=into)}
 
 
 async def _rename(call: ServiceCall) -> ServiceResponse:
     box = _shoebox(call)
-    old = await _changeable(call, box, call.data["path"])
-    new = await box.run(box.library.rename, old, call.data["name"])
-    box.rotations.async_paths_moved(old, new)
-    await grants_of(call.hass).async_paths_moved(old, new)
-    return {"path": new}
+    who, old = await _changeable(call, box)
+    name = call.data["name"]
+    rename = partial(box.library.rename, old, name)
+    return {"path": await box.relocate(who, old, rename, to=f"{parent(old)}/{name}")}
 
 
 async def _delete(call: ServiceCall) -> ServiceResponse:
     box = _shoebox(call)
-    path = await _changeable(call, box, call.data["path"])
-    deleted = await box.run(box.library.delete, path)
-    box.rotations.async_paths_moved(deleted, None)
-    await grants_of(call.hass).async_paths_moved(deleted, None)
-    return {"deleted": deleted}
+    who, path = await _changeable(call, box)
+    return {"deleted": await box.relocate(who, path, partial(box.library.delete, path))}
 
 
 async def _rotate(call: ServiceCall) -> ServiceResponse:
     box = _shoebox(call)
-    path = await _changeable(call, box, call.data["path"])
-    real = await box.run(box.library.resolve_file, path)
+    who, path = await _changeable(call, box)
     if "orientation" in call.data:
         orientation: int = call.data["orientation"]
-        await box.run(imaging.set_orientation, real, orientation)
+        await box.edit(who, path, lambda file: imaging.set_orientation(file, orientation))
     else:
-        orientation = await box.run(imaging.rotate, real, call.data["by"])
-    rel = box.library.relative(real)
-    box.rotations.async_file_changed(rel)
-    return {"path": rel, "orientation": orientation}
+        orientation = await box.edit(who, path, lambda file: imaging.rotate(file, call.data["by"]))
+    return {"path": path, "orientation": orientation}
 
 
 async def _crop(call: ServiceCall) -> ServiceResponse:
     box = _shoebox(call)
-    path = await _changeable(call, box, call.data["path"])
-    real = await box.run(box.library.resolve_file, path)
+    who, path = await _changeable(call, box)
     crop: imaging.Box | None = None
     if not call.data["clear"]:
         if not all(side in call.data for side in _SIDES):
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="crop_sides")
         crop = (call.data["left"], call.data["top"], call.data["right"], call.data["bottom"])
-    stored = await box.run(imaging.crop_shown, real, crop)
-    rel = box.library.relative(real)
-    box.rotations.async_file_changed(rel)
-    return {"path": rel, "crop": list(stored) if stored else None}
+    stored = await box.edit(who, path, lambda file: imaging.crop_shown(file, crop))
+    return {"path": path, "crop": list(stored) if stored else None}
 
 
 SERVICES: Final[tuple[Service, ...]] = (

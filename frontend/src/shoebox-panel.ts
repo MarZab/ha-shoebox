@@ -54,28 +54,18 @@ import { ShoeboxFile } from "./shoebox/file-dialog.js";
 import { ShoeboxSharing } from "./shoebox/sharing.js";
 import {
   AUDIO, base, DOWNLOAD_URL, folderOfRoute, type Item, type Listing, parent, playable, previewable, routeOf, shownPath,
-  shownView, sizeText, storedView, storeView, UPLOAD_URL, type View, VIEWS,
+  shownView, sizeText, storedView, storeView, type View, VIEWS,
 } from "./shoebox/files.js";
 import { type Key, type T, textsFor } from "./shoebox/i18n.js";
+import { type Upload, UploadQueue } from "./shoebox/upload-queue.js";
 import { ShoeboxViewer } from "./shoebox/viewer.js";
 
 const DOMAIN = "shoebox";
-const PARALLEL_UPLOADS = 3;
 const STALE_MS = 25 * 60_000;
 const VIEW_ICONS: Record<View, string> = { auto: mdiAlphaABoxOutline, grid: mdiGrid, list: mdiFormatListBulletedSquare };
 
-interface Upload {
-  file: File;
-  folder: string;
-  state: "wait" | "busy" | "done" | "error";
-  progress: number;
-  error: string;
-  path?: string;
-}
-
 export class ShoeboxPanel extends KitPanel implements Host {
   static properties = {
-    narrow: { type: Boolean, reflect: true },
     _folder: { state: true },
     _items: { state: true },
     _titles: { state: true },
@@ -159,6 +149,7 @@ export class ShoeboxPanel extends KitPanel implements Host {
       #drop div { margin-bottom: calc(var(--ha-space-6, 24px) + var(--safe-area-inset-bottom, 0px)); padding: 12px 20px; border-radius: var(--ha-border-radius-pill, 999px);
         background: var(--primary-color); color: var(--text-primary-color); font-weight: var(--ha-font-weight-medium, 500); box-shadow: var(--ha-box-shadow-m, 0 2px 6px rgba(0,0,0,.3)); }
       #uploads { position: fixed; z-index: 4; right: var(--ha-space-4, 16px); bottom: calc(var(--ha-space-4, 16px) + var(--safe-area-inset-bottom, 0px)); width: 360px; max-width: calc(100vw - 32px); }
+      :host([uploads]) { --kit-toast-top: 64px; } /* over the list's place at the bottom */
       :host([narrow]) #uploads { right: 8px; left: 8px; width: auto; max-width: none; }
       #uploads .card { max-height: 50vh; display: flex; flex-direction: column; box-shadow: var(--ha-box-shadow-l, 0 4px 12px rgba(0, 0, 0, 0.2)); }
       .up-head { display: flex; align-items: center; min-height: 48px; padding: 4px 4px 4px 16px; font-weight: var(--ha-font-weight-medium, 500); border-bottom: 1px solid var(--divider-color); }
@@ -175,7 +166,6 @@ export class ShoeboxPanel extends KitPanel implements Host {
     `,
   ];
 
-  declare narrow: boolean;
   declare _folder: string;
   declare _items: Item[];
   declare _titles: Record<string, string>;
@@ -185,7 +175,7 @@ export class ShoeboxPanel extends KitPanel implements Host {
   declare _searchOpen: boolean;
   declare _query: string; // a search shown instead of the folder
   declare _more: boolean; // the search found more than it shows
-  declare _uploads: Upload[];
+  declare _uploads: Upload[]; // the queue's list, as last drawn
   /** A drag with files over the panel: the folder it would upload into (null: no drag). */
   declare _drop: { folder: string; tile: string | null } | null;
   /** Thumbnails that could not be shown (file gone, unreadable): an icon instead. */
@@ -203,9 +193,17 @@ export class ShoeboxPanel extends KitPanel implements Host {
   private _ready = false;
   private _dragDepth = 0;
   private _staleTimer?: ReturnType<typeof setInterval>;
-  private _hideTimer?: ReturnType<typeof setTimeout>;
   private _reloadTimer?: ReturnType<typeof setTimeout>;
-  private _refreshTimer?: ReturnType<typeof setTimeout>;
+  private _reloadDue = false; // a reload asked for shortly before or while the panel was detached
+  private readonly _queue = new UploadQueue(this, {
+    changed: () => {
+      this._uploads = [...this._queue.items];
+      this.toggleAttribute("uploads", this._uploads.length > 0);
+    },
+    uploaded: ({ folder }) => {
+      if (folder === this._folder || parent(folder) === this._folder) this._reloadSoon(400);
+    },
+  });
   private _texts?: { lang: string; t: T };
 
   constructor() {
@@ -260,11 +258,11 @@ export class ShoeboxPanel extends KitPanel implements Host {
   }
 
   toast(message: string): void {
-    this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
+    this.showToast({ text: message });
   }
 
   fail(err: unknown): void {
-    this.toast(this.t("error", { message: messageOf(err) }));
+    this.showToast({ text: this.t("error", { message: messageOf(err) }), error: true });
   }
 
   reload(): Promise<void> {
@@ -273,8 +271,19 @@ export class ShoeboxPanel extends KitPanel implements Host {
 
   refreshThumb(): void {
     // the file changed (its mtime is part of the variant key): list the folder again for new thumbnails
-    clearTimeout(this._refreshTimer);
-    this._refreshTimer = setTimeout(() => void this.reload(), 300);
+    this._reloadSoon(300);
+  }
+
+  /** Lists again after a moment, once for several changes; a detached panel does it when it is back. */
+  private _reloadSoon(delay: number): void {
+    clearTimeout(this._reloadTimer);
+    this._reloadDue = true;
+    if (this.isConnected) this._reloadTimer = setTimeout(() => this._reloadNow(), delay);
+  }
+
+  private _reloadNow(): void {
+    this._reloadDue = false;
+    void this.reload();
   }
 
   // ------------------------------------------------------------------ lifecycle, routing
@@ -287,11 +296,14 @@ export class ShoeboxPanel extends KitPanel implements Host {
     this._staleTimer = setInterval(() => {
       if (this._loadedAt && Date.now() - this._loadedAt > STALE_MS && !document.hidden) void this.reload();
     }, 60_000);
+    if (this._reloadDue) this._reloadNow();
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     clearInterval(this._staleTimer);
+    clearTimeout(this._reloadTimer);
+    // uploads go on: Home Assistant also detaches a panel whose page is hidden, and attaches it again
   }
 
   // Home Assistant sets hass on every state change: draw again only when the language or the
@@ -310,6 +322,12 @@ export class ShoeboxPanel extends KitPanel implements Host {
   protected firstHass(): void {
     this._ready = true;
     this._applyRoute();
+  }
+
+  // The connection is back: list again, also in place of an error from while it was gone
+  // (firstHass() keeps a folder that is already open).
+  protected reconnected(): Promise<void> {
+    return this.reload();
   }
 
   protected willUpdate(changed: PropertyValues<this>): void {
@@ -595,99 +613,14 @@ export class ShoeboxPanel extends KitPanel implements Host {
       const tile = tileOf(e);
       const folder = tile ?? (this._write ? this._folder : "");
       clear();
-      if (folder) this._upload([...(e.dataTransfer?.files ?? [])], folder);
+      if (folder) this._queue.add([...(e.dataTransfer?.files ?? [])], folder);
     });
   }
 
   private _picked(ev: Event): void {
     const input = ev.target as HTMLInputElement;
-    this._upload([...(input.files ?? [])], this._folder);
+    this._queue.add([...(input.files ?? [])], this._folder);
     input.value = "";
-  }
-
-  private _upload(files: File[], folder: string): void {
-    if (!files.length) return;
-    let list = this._uploads;
-    if (list.length && list.every((u) => u.state !== "busy" && u.state !== "wait")) list = [];
-    this._uploads = [...list, ...files.map((file): Upload => ({ file, folder, state: "wait", progress: 0, error: "" }))];
-    this._pump();
-  }
-
-  private _pump(): void {
-    while (this._uploads.filter((u) => u.state === "busy").length < PARALLEL_UPLOADS) {
-      const next = this._uploads.find((u) => u.state === "wait");
-      if (!next) break;
-      next.state = "busy";
-      void this._send(next).finally(() => {
-        this.requestUpdate();
-        this._pump();
-        this._afterUpload(next);
-      });
-    }
-    // all done without errors: the list goes away by itself after a moment (errors stay until closed)
-    clearTimeout(this._hideTimer);
-    if (this._uploads.length && this._uploads.every((u) => u.state === "done")) {
-      this._hideTimer = setTimeout(() => {
-        if (this._uploads.every((u) => u.state === "done")) this._closeUploads();
-      }, 4000);
-    }
-  }
-
-  private async _send(u: Upload): Promise<void> {
-    const auth = this.hass?.auth;
-    try {
-      if (auth?.expired && auth.refreshAccessToken) await auth.refreshAccessToken();
-    } catch {
-      /* the request below reports it */
-    }
-    const token = auth?.accessToken || auth?.data?.access_token;
-    await new Promise<void>((resolve) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", `${UPLOAD_URL}?folder=${encodeURIComponent(u.folder)}`);
-      if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) {
-          u.progress = e.loaded / e.total;
-          this.requestUpdate();
-        }
-      };
-      xhr.onload = () => {
-        let body: { path?: string; message?: string } = {};
-        try {
-          body = JSON.parse(xhr.responseText);
-        } catch {
-          /* not JSON */
-        }
-        if (xhr.status === 200) {
-          u.state = "done";
-          u.progress = 1;
-          u.path = body.path;
-        } else {
-          u.state = "error";
-          u.error = body.message || this.t("http_error", { status: xhr.status });
-        }
-        resolve();
-      };
-      xhr.onerror = () => {
-        u.state = "error";
-        u.error = this.t("network_error");
-        resolve();
-      };
-      const form = new FormData();
-      form.append("file", u.file, u.file.name);
-      xhr.send(form);
-    });
-  }
-
-  private _afterUpload(u: Upload): void {
-    if (u.state === "done" && (u.folder === this._folder || parent(u.folder) === this._folder)) {
-      clearTimeout(this._reloadTimer);
-      this._reloadTimer = setTimeout(() => void this.reload(), 400);
-    }
-  }
-
-  private _closeUploads(): void {
-    this._uploads = [];
   }
 
   // ------------------------------------------------------------------ drawing
@@ -821,12 +754,12 @@ export class ShoeboxPanel extends KitPanel implements Host {
     const total = this._uploads.length;
     if (!total) return nothing;
     const done = this._uploads.filter((u) => u.state === "done").length;
-    const busy = this._uploads.some((u) => u.state === "busy" || u.state === "wait");
+    const busy = this._queue.busy;
     const pct = (u: Upload) => Math.round(u.progress * 100);
     return html`<div id="uploads">
       <div class="card">
         <div class="up-head"><span>${t(busy ? "uploading" : "uploaded", { done, total })}</span>
-          ${busy ? nothing : iconButton({ path: mdiClose, label: t("close"), v: "close-uploads", onClick: () => this._closeUploads() })}</div>
+          ${busy ? nothing : iconButton({ path: mdiClose, label: t("close"), v: "close-uploads", onClick: () => this._queue.clear() })}</div>
         <div class="up-list">
           ${this._uploads.map(
             (u) => html`<div class="up">

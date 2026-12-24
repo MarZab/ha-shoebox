@@ -52,7 +52,7 @@ http://<home assistant>:8123/api/shoebox/image/image.living_room?width=800&heigh
 | Parameter | Default | |
 |-----------|---------|---|
 | `width`, `height` | 1280 | The size in pixels, 1 to 4096 |
-| `fit` | `contain` | `cover`: exactly this size, the overhang cut evenly. `contain`: fitted inside, aspect kept |
+| `fit` | `contain` | `cover`: exactly this size, the overhang cut evenly. `contain`: fitted inside, aspect kept. Also for a video in the rotation |
 | `colors` | none | A palette for e-paper and other limited displays: `bw`, `gray4`, `gray16`, `spectra6` (black, white, red, yellow, blue, green), `acep7` (adds orange), or your own 2 to 256 hex colours, such as `000000,ffffff,c03030` |
 | `dither` | `floyd` | With `colors`: `floyd` (Floyd–Steinberg error diffusion) or `none` (nearest colour) |
 | `format` | `jpeg`, or `png` with `colors` | `jpeg`, `png` or `bmp` (24 bit). Dithered pictures need `png` or `bmp`: JPEG smears the dots |

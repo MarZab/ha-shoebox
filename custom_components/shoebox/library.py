@@ -26,17 +26,17 @@ class Library:
     # ---------------------------------------------------------------- paths
 
     def locate(self, path: str) -> tuple[str, Path, str]:
-        """(folder name, folder, path below it) for a prefixed or absolute path."""
+        """(folder name, folder, path below it) for a prefixed or absolute path, taken as given:
+        spaces around it are part of a name."""
         if not isinstance(path, str) or "\0" in path:
             raise MediaError("invalid_path")
-        text = path.strip()
-        if text.startswith("/"):
+        if path.startswith("/"):
             for name, folder in self.folders.items():
                 for base in {str(folder), os.path.realpath(folder)}:
-                    if text == base or text.startswith(base.rstrip("/") + "/"):
-                        return name, folder, text[len(base) :].strip("/")
+                    if path == base or path.startswith(base.rstrip("/") + "/"):
+                        return name, folder, path[len(base) :].strip("/")
             raise MediaError("outside_media", path=path)
-        name, _, rest = text.partition("/")
+        name, _, rest = path.partition("/")
         if not name:
             raise MediaError("top_level")
         if name not in self.folders:
@@ -47,6 +47,11 @@ class Library:
     def titles(self) -> dict[str, str]:
         """How Home Assistant's media browser shows each folder: its directory's name."""
         return {name: folder.name or name for name, folder in self.folders.items()}
+
+    @staticmethod
+    def is_top(path: str) -> bool:
+        """Whether the path is the top level, where the media folders are listed."""
+        return not path.strip("/")
 
     @staticmethod
     def join(name: str, rest: str) -> str:
@@ -115,7 +120,7 @@ class Library:
     ) -> tuple[list[Entry], bool]:
         """Names containing `text` below a folder ("" searches every media folder) whose entry
         (its outside path, "local/...") `keep` keeps; the limit counts only those."""
-        if not path.strip().strip("/"):
+        if self.is_top(path):
             found: list[Entry] = []
             for name, folder in sorted(self.folders.items()):
                 if not folder.is_dir():
@@ -135,7 +140,7 @@ class Library:
 
     def list_folder(self, path: str = "") -> tuple[str, list[Entry]]:
         """One folder's folders and files; "" lists the media folders themselves."""
-        if not path.strip().strip("/"):
+        if self.is_top(path):
             tops = [
                 Entry(name, "folder", 0, folder.stat().st_mtime)
                 for name, folder in sorted(self.folders.items())
@@ -169,6 +174,7 @@ class Library:
         """Move a file or folder into the folder `to`, also into another media folder."""
         src = self.resolve(path)
         dest_dir = self.resolve(to, allow_folder=True)
+        media.check_shown(self.locate(to)[1], dest_dir)
         return self.relative(media.move_resolved(src, dest_dir, path, to, self.relative))
 
     # ---------------------------------------------------------------- uploads

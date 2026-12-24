@@ -1,6 +1,6 @@
 // What the panel knows about files and folders, and the pure helpers around them: paths, kinds,
 // sizes, the remembered view, the panel's URL and reading the start of a text file. No DOM at
-// import time (tested in frontend/test/shoebox/files.test.ts).
+// import time (tested in frontend/test/shoebox/helpers.test.ts).
 
 /** A file or folder as the shoebox/browse and shoebox/search commands list it. */
 export interface Item {

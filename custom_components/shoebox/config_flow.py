@@ -152,14 +152,17 @@ class ShoeboxOptionsFlow(OptionsFlow):
         )
 
 
-# Python's re cannot be stopped mid-match, and every walk matches every path: patterns that take
-# this long on the folders as they are now are refused before they are saved.
-SLOW_MATCH_S = 1.0
+# Every walk matches every path: patterns that take this long on the folders as they are now are
+# refused before they are saved.
+SLOW_MATCH_S = media.SLOW_MATCH_S
 
 
 def _select_timed(library: Library, patterns: list[str]) -> tuple[list[str], float]:
-    """The pictures the patterns select, and how long the matching took (not the walk)."""
+    """The pictures the patterns select, and how long the matching took (not the walk).
+
+    MediaError for patterns that backtrack badly: they are tried in another process first."""
     entries = library.walk()
+    media.check_speed(patterns, [e.path for e in entries if e.type in ("image", "video")])
     start = time.monotonic()
     files = media.select_pictures(entries, patterns)
     return files, time.monotonic() - start
@@ -192,11 +195,15 @@ class RotationSubentryFlow(ConfigSubentryFlow):
                     errors[CONF_PATTERNS] = "invalid_pattern"
             if not errors:
                 library = Library(media_folders(self.hass, self._get_entry().options))
-                self._files, took = await self.hass.async_add_executor_job(
-                    _select_timed, library, self._patterns
-                )
-                if took > SLOW_MATCH_S:
-                    errors[CONF_PATTERNS] = "slow_patterns"
+                try:
+                    self._files, took = await self.hass.async_add_executor_job(
+                        _select_timed, library, self._patterns
+                    )
+                    if took > SLOW_MATCH_S:
+                        errors[CONF_PATTERNS] = "slow_patterns"
+                except MediaError as err:  # valid patterns (checked above)
+                    slow = err.key == "slow_pattern"
+                    errors[CONF_PATTERNS] = "slow_patterns" if slow else "patterns_not_tried"
             if not errors:
                 return await self.async_step_preview()
         schema = vol.Schema(

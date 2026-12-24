@@ -1,6 +1,6 @@
 // The crop rectangle's maths, in fractions of the picture as shown after the turn: [left, top,
 // right, bottom]. The aspect ratio `k` is width / height in fractions (aspectK turns a pixel ratio
-// into it); null is free. No DOM (tested in frontend/test/shoebox/crop-math.test.ts).
+// into it); null is free. No DOM (tested in frontend/test/shoebox/helpers.test.ts).
 
 import type { Box } from "./files.js";
 

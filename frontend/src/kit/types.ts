@@ -32,6 +32,8 @@ export interface HomeAssistant {
   states: Record<string, HassEntity>;
   entities?: Record<string, HassEntityEntry>;
   user?: HassUser;
+  /** Home Assistant's own texts, by key. */
+  localize?: (key: string) => string;
   language: string;
   /** The user's profile: time_zone "server" (Home Assistant's) or "local" (the browser's). */
   locale?: {
@@ -50,6 +52,13 @@ export interface HomeAssistant {
   connection?: {
     addEventListener(event: string, listener: () => void): void;
     removeEventListener(event: string, listener: () => void): void;
+    /** A @subscription command: `callback` gets each event; the promise gives how to stop.
+     * Home Assistant subscribes again by itself after a reconnect. */
+    subscribeMessage<T>(
+      callback: (data: T) => void,
+      msg: WsMessage,
+      options?: { resubscribe?: boolean },
+    ): Promise<() => Promise<void>>;
   };
   callWS<T = unknown>(msg: WsMessage): Promise<T>;
   callService(domain: string, service: string, data?: Record<string, unknown>): Promise<unknown>;
