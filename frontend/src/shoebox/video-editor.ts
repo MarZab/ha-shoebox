@@ -265,12 +265,13 @@ export class ShoeboxVideoEditor extends ShoeboxDialog {
     if (this._working || (!this._trimChanged && !this._heroChanged)) return;
     this._saving = true;
     try {
-      if (this._trimChanged)
-        await this.host.ws("video-trim", {
-          path: this.item.path,
-          start: this._trim.start,
-          end: this._trim.end,
-        });
+      if (this._trimChanged) {
+        const { start, end } = this._trim;
+        await this.host.ws("video-trim", { path: this.item.path, start, end });
+        // the file has it now, also when the hero below fails: moving the handles back is a change
+        this._window0 = { start, end };
+        this.host.refreshThumb();
+      }
       if (this._heroChanged)
         await this.host.ws("video-edit", { path: this.item.path, seconds: this._at });
       this.host.toast(this.host.t("saved"));

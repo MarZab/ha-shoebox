@@ -1,6 +1,6 @@
 // The Preview dialog's knobs (display.ts) as data: the presets for common displays, the device URL
 // parameters they make and how a change to one knob changes the others. No DOM (tested in
-// frontend/test/shoebox/display-params.test.ts).
+// frontend/test/shoebox/helpers.test.ts).
 
 export interface Knobs {
   preset: string;

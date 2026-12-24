@@ -541,3 +541,14 @@ async def test_download_gives_the_original_file(client: TestClient, media_root: 
     assert (start.status, await start.read()) == (206, b"orig")
     assert start.headers["Content-Range"] == "bytes 0-3/8"
     assert (await client.get(DOWNLOAD_URL, params={"path": "local/missing.txt"})).status == 404
+
+
+async def test_not_loaded_is_not_a_missing_file(
+    hass: HomeAssistant, client: TestClient, loaded: MockConfigEntry, tree: Tree
+) -> None:
+    tree("a.jpg")
+    assert await hass.config_entries.async_unload(loaded.entry_id)
+    size = {"path": "local/a.jpg", "size": "10x10"}
+    assert (await client.get(RENDER_URL, params=size)).status == 503
+    upload = await client.post(UPLOAD_URL, params={"folder": "local"}, data=form())
+    assert upload.status == 503
