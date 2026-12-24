@@ -7,22 +7,28 @@ installed (it is a manifest dependency, so normally present).
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 import io
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 from typing import Any
+from unittest.mock import patch
 
+from aiohttp import ClientTimeout
 from homeassistant.components.image.const import DATA_COMPONENT as IMAGE_COMPONENT
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.util import dt as dt_util
 from PIL import Image
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
-from custom_components.shoebox.const import DOMAIN, TITLE, VIDEO_URL
+from custom_components.shoebox.const import DOMAIN, RENDER_URL, TITLE, VIDEO_URL
 
 from ..images import write_image
 from .conftest import loaded, rotation  # noqa: F401  # loaded used as a fixture
@@ -93,6 +99,110 @@ async def test_video_lists_with_a_poster_and_plays_at_a_tier(
     assert played.headers["Content-Type"] == "video/mp4"  # a bounded tier transcode, not the .mov
     ranged = await anonymous.get(video["video"], headers={"Range": "bytes=0-99"})
     assert ranged.status == 206  # aiohttp answers Range from the cached tier file
+
+
+@pytest.mark.parametrize("ends", ["idle", "unload"])
+@pytest.mark.parametrize("budget", [0, 1])
+async def test_a_video_plays_whatever_the_cache_keeps(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    loaded: MockConfigEntry,  # noqa: F811
+    media_root: Path,
+    budget: int,
+    ends: str,
+) -> None:
+    """With the cache off, or a budget the transcode does not fit (the next picture evicts it), a
+    video plays and seeks from one transcode; its copy goes once nobody plays it."""
+    cache = loaded.runtime_data.cache
+    cache.limit_bytes = budget
+    _clip(media_root / "clip.mp4")
+    write_image(media_root / "a.jpg")
+    client = await hass_client()
+    params = {"path": "local/clip.mp4"}
+    with patch("subprocess.run", wraps=subprocess.run) as run:
+        # a player asks for several parts at once
+        whole, *_ = answers = await asyncio.gather(
+            *(client.get(VIDEO_URL, params=params) for _ in range(3))
+        )
+        assert [r.status for r in answers] == [200] * 3
+        data = await whole.read()
+        size = {"path": "local/a.jpg", "size": "10x10"}
+        assert (await client.get(RENDER_URL, params=size)).status == 200
+        part = await client.get(VIDEO_URL, params=params, headers={"Range": "bytes=100-199"})
+        assert (part.status, await part.read()) == (206, data[100:200])
+        assert run.call_count == 1
+
+    if ends == "idle":
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=1))
+    else:
+        assert await hass.config_entries.async_unload(loaded.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert list(cache.directory.glob(".*")) == []
+    assert cache.usage()[0] == budget  # at most the picture
+
+
+async def test_a_video_whose_time_ends_while_it_is_asked_for_plays(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    loaded: MockConfigEntry,  # noqa: F811
+    media_root: Path,
+) -> None:
+    _clip(media_root / "clip.mp4")
+    client = await hass_client()
+    params = {"path": "local/clip.mp4"}
+    assert (await client.get(VIDEO_URL, params=params)).status == 200
+    exists = os.path.exists
+
+    async def its_time_ends() -> None:
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=1))
+
+    def seen(path: Any) -> bool:
+        there = exists(path)
+        if ".playing-" in str(path):
+            asyncio.run_coroutine_threadsafe(its_time_ends(), hass.loop).result(10)
+        return there
+
+    # the time that passes would end the request too
+    with patch("os.path.exists", seen):
+        response = await client.get(VIDEO_URL, params=params, timeout=ClientTimeout(total=None))
+    assert response.status == 200
+
+
+async def test_pictures_are_served_while_two_videos_are_prepared(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    loaded: MockConfigEntry,  # noqa: F811
+    media_root: Path,
+) -> None:
+    write_image(media_root / "a.jpg")
+    for name in ("one.mp4", "two.mp4"):
+        _clip(media_root / name)
+    client = await hass_client()
+    started, go_on = threading.Semaphore(0), threading.Event()
+    real = subprocess.run
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        started.release()
+        go_on.wait(30)
+        return real(*args, **kwargs)
+
+    with patch("subprocess.run", slow):
+        plays = [
+            asyncio.ensure_future(client.get(VIDEO_URL, params={"path": f"local/{name}"}))
+            for name in ("one.mp4", "two.mp4")
+        ]
+        try:
+            for _ in plays:
+                assert await hass.async_add_executor_job(started.acquire, True, 10)
+            async with asyncio.timeout(5):
+                picture = await client.get(
+                    RENDER_URL, params={"path": "local/a.jpg", "size": "10x10"}
+                )
+            assert picture.status == 200
+        finally:
+            go_on.set()
+            answers = await asyncio.gather(*plays)
+    assert [r.status for r in answers] == [200, 200]
 
 
 async def test_a_video_is_hidden_where_the_asker_may_not_see_it(
@@ -178,6 +288,61 @@ async def test_a_live_photo_hero_survives_a_far_end_trim(
     assert max(frame.getextrema()) > 20  # a real hero frame, not an all-black past-the-window seek
 
 
+@pytest.mark.parametrize(
+    ("command", "data"),
+    [
+        ("video-edit", {"seconds": 1.2}),
+        ("video-rotate", {"turns": 1}),
+        ("video-trim", {"start": 1.5, "end": 2.0}),  # leaves out the hero, at 0.5 s
+    ],
+)
+async def test_the_poster_of_an_edit_can_be_fetched(
+    ws: Ws,
+    media_root: Path,
+    hass_client_no_auth: ClientSessionGenerator,
+    command: str,
+    data: dict[str, Any],
+) -> None:
+    _live_photo(media_root / "live.mov")
+    await ws("video-trim", path="local/live.mov", start=1.5, end=1.9)
+    # replacing the file moves its mtime on; a share that cannot set times is no failed edit
+    with patch("os.utime", side_effect=PermissionError):
+        answer = await ws(command, path="local/live.mov", **data)
+    assert answer["success"], answer
+    poster = await (await hass_client_no_auth()).get(answer["result"]["poster"])
+    assert poster.status == 200
+
+
+async def test_video_stills_without_a_readable_window(ws: Ws, media_root: Path) -> None:
+    """A clip whose sample table does not tell its length opens with what it plays; a file that is
+    gone stays an error."""
+    clip = _clip(media_root / "clip.mp4")
+    clip.write_bytes(clip.read_bytes().replace(b"stts", b"free"))
+    stills = (await ws("video-stills", path="local/clip.mp4"))["result"]
+    assert stills["duration"] == pytest.approx(1.0, abs=0.05)
+    assert stills["media_duration"] == stills["duration"]
+    assert stills["window"] == {"start": 0.0, "end": stills["duration"]}
+    clip.unlink()
+    gone = await ws("video-stills", path="local/clip.mp4")
+    assert gone["error"]["translation_key"] == "not_a_file"
+
+
+@pytest.mark.parametrize("value", ["inf", "nan"])
+@pytest.mark.parametrize(
+    ("command", "data"),
+    [
+        ("video-poster", {"at": None}),
+        ("video-edit", {"seconds": None}),
+        ("video-trim", {"start": None, "end": 1}),
+        ("video-trim", {"start": 0, "end": None}),
+    ],
+)
+async def test_times_are_numbers(ws: Ws, command: str, data: dict[str, Any], value: str) -> None:
+    sent = {k: value if v is None else v for k, v in data.items()}
+    answer = await ws(command, path="local/clip.mp4", **sent)
+    assert answer["error"]["code"] == "invalid_format"
+
+
 # ---------------------------------------------------------------- a video in the rotation
 
 
@@ -224,6 +389,54 @@ async def test_rotation_image_advertises_a_video_item_and_falls_back_to_the_post
     assert "motion_frames" not in plain.attributes
 
 
+async def test_a_rotation_state_is_about_one_item(
+    hass: HomeAssistant, media_root: Path, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Moving on, and editing the video shown: no state has the values of another item, or of the
+    video as it was before the edit."""
+    await _panel(hass, media_root)
+    seen: list[tuple[Any, ...]] = []
+
+    @callback
+    def changed(event: Event[EventStateChangedData]) -> None:
+        if (state := event.data["new_state"]) and state.entity_id == PANEL:
+            duration = state.attributes.get("duration")
+            length = None if duration is None else round(duration, 1)
+            item = (state.attributes["file"], state.attributes["live"], length)
+            seen.append((state.state, *item))
+
+    hass.bus.async_listen("state_changed", changed)
+    await _next(hass)
+    client = await hass_ws_client()
+    message = {"type": "shoebox/video-trim", "path": "local/clip.mov", "start": 0, "end": 0.5}
+    await client.send_json_auto_id(message)
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    await _next(hass)
+    assert [item for _, *item in seen] == [
+        ["local/clip.mov", True, None],  # at once; then with what reading the file tells
+        ["local/clip.mov", True, 1.0],
+        ["local/clip.mov", True, None],
+        ["local/clip.mov", True, 0.5],
+        ["local/photo.jpg", False, None],
+    ]
+    assert len({when for when, *_ in seen}) == 3  # each change is a new picture
+
+
+async def test_stills_keep_the_videos_shape(
+    hass: HomeAssistant, media_root: Path, hass_client: ClientSessionGenerator
+) -> None:
+    """In the image entity (1280 x 1280) and for media players (1920 x 1080), as pictures."""
+    entry = await _panel(hass, media_root)
+    await _next(hass)  # the (4:3) video
+    client = await hass_client()
+    media_url = f"/api/shoebox/media/{next(iter(entry.subentries))}/local/clip.mov"
+    for url, size in ((f"/api/image_proxy/{PANEL}", (1280, 960)), (media_url, (1440, 1080))):
+        response = await client.get(url)
+        with Image.open(io.BytesIO(await response.read())) as im:
+            assert im.size == size
+
+
 async def test_device_url_serves_the_video_poster_and_a_motion_frame(
     hass: HomeAssistant, media_root: Path, hass_client: ClientSessionGenerator
 ) -> None:
@@ -241,7 +454,9 @@ async def test_device_url_serves_the_video_poster_and_a_motion_frame(
         assert im.size == (80, 80)
         assert "progressive" not in im.info  # baseline, as small displays decode
 
-    frame = await client.get(PANEL_URL, params={"motion": "0", "width": "64", "height": "64"})
+    frame = await client.get(
+        PANEL_URL, params={"motion": "0", "width": "64", "height": "64", "fit": "cover"}
+    )
     assert frame.status == 200
     assert frame.headers["Content-Type"] == "image/jpeg"
     with Image.open(io.BytesIO(await frame.read())) as im:
@@ -254,6 +469,69 @@ async def test_device_url_serves_the_video_poster_and_a_motion_frame(
     still = await client.get(PANEL_URL, params={"motion": "0", "width": "64", "height": "64"})
     assert still.status == 200
     assert still.headers["Content-Type"] == "image/jpeg"
+
+
+@pytest.mark.parametrize(
+    ("params", "size"),
+    [
+        ({"width": "100", "height": "100", "fit": "contain"}, (100, 75)),
+        ({"width": "100", "height": "100"}, (100, 75)),  # contain is the default
+        ({"width": "100", "height": "100", "motion": "0"}, (100, 75)),
+        ({"width": "4000", "height": "4000", "motion": "0"}, (1280, 960)),  # the kit's largest
+        ({"width": "100", "height": "60", "motion": "0", "fit": "cover"}, (100, 60)),
+    ],
+)
+async def test_device_url_keeps_a_videos_shape(
+    hass: HomeAssistant,
+    media_root: Path,
+    hass_client: ClientSessionGenerator,
+    params: dict[str, str],
+    size: tuple[int, int],
+) -> None:
+    """fit=contain means for a (4:3) video what it means for a picture; and as for a picture, the
+    device is not sent what it has."""
+    await _panel(hass, media_root)
+    await _next(hass)  # the video
+    client = await hass_client()
+    response = await client.get(PANEL_URL, params=params)
+    with Image.open(io.BytesIO(await response.read())) as im:
+        assert im.size == size
+        assert "progressive" not in im.info
+    headers = {"If-None-Match": f'"other", W/{response.headers["ETag"]}'}
+    again = await client.get(PANEL_URL, params=params, headers=headers)
+    assert again.status == 304
+    for name in ("ETag", "Last-Modified"):
+        assert again.headers[name] == response.headers[name]
+
+
+@pytest.mark.parametrize(
+    ("url", "params", "status"),
+    [
+        (VIDEO_URL, {"path": "local/clip.mov", "poster": "1", "at": "inf"}, 400),
+        (VIDEO_URL, {"path": "local/clip.mov", "poster": "1", "at": "nan"}, 400),
+        (VIDEO_URL, {"path": "local/clip.mov", "poster": "1", "at": "1e308"}, 400),
+        (VIDEO_URL, {"path": "local/clip.mov", "tier": "huge"}, 400),
+        (VIDEO_URL, {"path": "local/missing.mov"}, 404),
+        (VIDEO_URL, {"path": "local/damaged.mov"}, 500),  # ffmpeg fails
+        (PANEL_URL, {"motion": "0", "fps": "nan"}, 400),
+        (PANEL_URL, {"motion": "0", "fps": "0"}, 400),
+    ],
+)
+async def test_video_refusals(
+    hass: HomeAssistant,
+    media_root: Path,
+    hass_client: ClientSessionGenerator,
+    url: str,
+    params: dict[str, str],
+    status: int,
+) -> None:
+    await _panel(hass, media_root)
+    await _next(hass)  # the video
+    (media_root / "damaged.mov").write_bytes(b"not a video")
+    client = await hass_client()
+    response = await client.get(url, params=params)
+    assert response.status == status
+    assert str(media_root) not in await response.text()  # also not in ffmpeg's own words
 
 
 async def test_device_url_motion_needs_the_token(

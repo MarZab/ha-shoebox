@@ -75,14 +75,26 @@ async def test_add_rotation_refuses_bad_input(
     assert flow["errors"] == errors
 
 
+@pytest.mark.parametrize(
+    ("pattern", "allowed"),
+    [
+        ("re:(a+)+$", config_flow.SLOW_MATCH_S),  # backtracks for hours on the name below
+        ("local/**", -1.0),  # not slow, but no time is allowed
+    ],
+)
 async def test_add_rotation_refuses_slow_patterns(
-    hass: HomeAssistant, loaded: MockConfigEntry, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    tree: Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    pattern: str,
+    allowed: float,
 ) -> None:
-    # Really slow patterns take seconds; with no time allowed, any pattern is too slow
-    monkeypatch.setattr(config_flow, "SLOW_MATCH_S", -1.0)
+    tree("a" * 40 + ".jpg")
+    monkeypatch.setattr(config_flow, "SLOW_MATCH_S", allowed)
     flow = await subentry_flow(hass, loaded)
     flow = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"], {"name": "x", "patterns": ["local/**"]}
+        flow["flow_id"], {"name": "x", "patterns": [pattern]}
     )
     assert flow["errors"] == {"patterns": "slow_patterns"}
 

@@ -9,8 +9,11 @@ identical, so these tests assert on the mdat bytes directly.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import os
 from pathlib import Path
 import struct
+import tracemalloc
 
 import pytest
 
@@ -36,8 +39,11 @@ def _mvhd() -> bytes:
     return _full(b"mvhd", struct.pack(">IIII", 0, 0, 600, 1200))
 
 
-def _tkhd(width: int, height: int) -> bytes:
-    return _box(b"tkhd", b"\x00" * 76 + struct.pack(">II", width << 16, height << 16))
+_UPRIGHT = struct.pack(">9i", 0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
+
+
+def _tkhd(width: int, height: int, matrix: bytes = b"\x00" * 36) -> bytes:
+    return _box(b"tkhd", b"\x00" * 40 + matrix + struct.pack(">II", width << 16, height << 16))
 
 
 def _hdlr(handler: bytes) -> bytes:
@@ -52,10 +58,10 @@ def _stsd(entry: bytes) -> bytes:
     return _full(b"stsd", struct.pack(">I", 1) + entry)
 
 
-def _video_trak() -> bytes:
+def _video_trak(edts: bytes = b"") -> bytes:
     stbl = _box(b"stbl", _stsd(_box(b"avc1", b"\x00" * 8)) + _stts([(1, 1200)]))  # full 2.0 s
     mdia = _box(b"mdia", _mdhd(600) + _hdlr(b"vide") + _box(b"minf", stbl))
-    return _box(b"trak", _tkhd(640, 480) + mdia)
+    return _box(b"trak", _tkhd(640, 480) + edts + mdia)
 
 
 def _keys(entries: dict[int, str]) -> bytes:
@@ -348,28 +354,94 @@ def test_rotate_refuses_an_unrecognised_matrix(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- lossless trim
 
 
-def _trimmable(tmp_path: Path, *, entries: int = 1) -> Path:
-    """A .mov with one video track that carries an ``entries``-entry edit list (the last a full
-    normal edit), a 2.0 s clip (movie/media timescale 600, duration 1200)."""
-    runs = [(0, -1)] * (entries - 1) + [(1200, 0)]
-    body = struct.pack(">I", len(runs)) + b"".join(
-        struct.pack(">Iihh", d, mt, 1, 0) for d, mt in runs
-    )
-    edts = _box(b"edts", _full(b"elst", body))
-    stbl = _box(b"stbl", _stsd(_box(b"avc1", b"\x00" * 8)) + _stts([(1, 1200)]))  # full 2.0 s
+def _elst(runs: list[tuple[int, int, int]], *, claim: int | None = None) -> bytes:
+    """An edit list of (duration, media time, rate) runs whose header claims ``claim`` entries."""
+    body = b"".join(struct.pack(">Iihh", d, mt, rate, 0) for d, mt, rate in runs)
+    count = len(runs) if claim is None else claim
+    return _box(b"edts", _full(b"elst", struct.pack(">I", count) + body))
+
+
+def _trimmable(
+    tmp_path: Path,
+    *,
+    edts: bytes | None = None,
+    audio_edts: bytes | None = None,
+    stts: bytes | None = None,
+    ctts: bytes = b"",
+    tkhd: bytes | None = None,
+    mdat: int = 32,
+) -> Path:
+    """A .mov with a video and a sound track, a 2.0 s clip (movie/media timescale 600, duration
+    1200; the sound's last packet runs on a little) with one full edit each, and ``moov`` before an
+    ``mdat`` of ``mdat`` zero bytes."""
+    full = _elst([(1200, 0, 1)])
+    stbl = _box(b"stbl", _stsd(_box(b"avc1", b"\x00" * 8)) + (stts or _stts([(1, 1200)])) + ctts)
     mdia = _box(b"mdia", _mdhd(600) + _hdlr(b"vide") + _box(b"minf", stbl))
-    moov = _box(b"moov", _mvhd() + _box(b"trak", _tkhd(640, 480) + edts + mdia))
-    return _write(tmp_path / "trim.mov", _ftyp() + _box(b"mdat", b"\x00" * 32) + moov)
+    sound_minf = _box(b"minf", _box(b"stbl", _stts([(13, 100)])))
+    sound = _box(b"mdia", _mdhd(600) + _hdlr(b"soun") + sound_minf)
+    moov = _box(
+        b"moov",
+        _mvhd()
+        + _box(b"trak", (tkhd or _tkhd(640, 480, _UPRIGHT)) + (edts or full) + mdia)
+        + _box(b"trak", _tkhd(0, 0) + (full if audio_edts is None else audio_edts) + sound),
+    )
+    path = _write(tmp_path / "trim.mov", _ftyp() + moov + struct.pack(">I", 8 + mdat) + b"mdat")
+    with path.open("r+b") as f:
+        f.truncate(path.stat().st_size + mdat)
+    return path
 
 
-@pytest.mark.parametrize("entries", [1, 2])
-def test_trim_windows_the_edit_list_losslessly(tmp_path: Path, entries: int) -> None:
-    """Trimming rewrites the track's edit list to the window and updates the durations; the media
-    data is byte-for-byte identical and the kit reads back the trimmed duration."""
-    src = _trimmable(tmp_path, entries=entries)  # a 2.0 s clip
-    mdat = _mdat(src.read_bytes())
-    assert video.trim(src, src, 0.5, 1.5) == pytest.approx(1.0)
-    assert inspect(src).duration == pytest.approx(1.0)
+def _edit_lists(path: Path) -> list[list[tuple[int, int]]]:
+    """Every track's edits as (duration, media time)."""
+    lists = []
+    for part in path.read_bytes().split(b"elst")[1:]:
+        count = struct.unpack_from(">I", part, 4)[0]
+        lists.append([struct.unpack_from(">Ii", part, 8 + 12 * i) for i in range(count)])
+    return lists
+
+
+def _sound_after_picture(path: Path) -> int:
+    """How much later media time 0 of the sound plays than that of the picture (all on 1/600)."""
+    video_start, sound_start = (
+        edits[-1][1] - sum(duration for duration, _ in edits[:-1]) for edits in _edit_lists(path)
+    )
+    return video_start - sound_start
+
+
+@pytest.mark.parametrize(
+    ("picture", "sound", "first_frame", "widened"),
+    [
+        ([(1200, 0)], [(1200, 0)], 0, None),
+        ([(1200, 0)], [(0, -1), (1200, 0)], 0, None),  # as an earlier trim left it
+        ([(1200, 0)], [(360, -1), (840, 0)], 0, None),  # the sound starts 0.6 s late
+        ([(1200, 48)], [(1200, 14)], 48, None),  # B-frames and audio priming
+        # nothing tells where this picture began: as early as the sound can still go with it
+        ([(1140, 60)], [(1200, 14)], 0, [[(1154, 46)], [(1154, 0)]]),
+    ],
+)
+def test_trim_keeps_sound_and_picture_together(
+    tmp_path: Path,
+    picture: list[tuple[int, int]],
+    sound: list[tuple[int, int]],
+    first_frame: int,
+    widened: list[list[tuple[int, int]]] | None,
+) -> None:
+    """All tracks move by the same time through any number of trims, what is returned and read back
+    is what was written, and widening all the way restores the original edit lists."""
+    edts, audio_edts = (_elst([(d, mt, 1) for d, mt in edits]) for edits in (picture, sound))
+    ctts = _full(b"ctts", struct.pack(">III", 1, 1, first_frame)) if first_frame else b""
+    src = _trimmable(tmp_path, edts=edts, audio_edts=audio_edts, ctts=ctts)
+    before, mdat = _sound_after_picture(src), _mdat(src.read_bytes())
+    for start, end in ((0.9, 1.5), (0.301, 0.9), (1.0, 1.3), (0.0, 99.0)):
+        duration = video.trim(src, src, start, end)
+        _, now_start, now_end = video.media_window(src)
+        assert _sound_after_picture(src) == before
+        assert (
+            duration == pytest.approx(now_end - now_start) == pytest.approx(inspect(src).duration)
+        )
+        if start:
+            assert (now_start, now_end) == pytest.approx((start, end), abs=1 / 600)
+    assert _edit_lists(src) == (widened or [picture, sound])
     assert _mdat(src.read_bytes()) == mdat
 
 
@@ -396,13 +468,98 @@ def test_trim_rejects_an_empty_range_and_a_track_without_an_edit_list(tmp_path: 
     assert no_elst.read_bytes() == before
 
 
-def _video_trak_elst() -> bytes:
-    """A video track carrying a full-length edit list, so a trim can window it in place."""
-    body = struct.pack(">I", 1) + struct.pack(">Iihh", 1200, 0, 1, 0)  # one full normal edit
-    edts = _box(b"edts", _full(b"elst", body))
-    stbl = _box(b"stbl", _stsd(_box(b"avc1", b"\x00" * 8)) + _stts([(1, 1200)]))  # full 2.0 s
-    mdia = _box(b"mdia", _mdhd(600) + _hdlr(b"vide") + _box(b"minf", stbl))
-    return _box(b"trak", _tkhd(640, 480) + edts + mdia)
+def _oversized(btype: bytes) -> Callable[[bytes], bytes]:
+    """Make the first ``btype`` box claim more bytes than its parent holds."""
+
+    def damage(data: bytes) -> bytes:
+        at = data.index(btype) - 4
+        return data[:at] + struct.pack(">I", 1 << 20) + data[at + 4 :]
+
+    return damage
+
+
+@pytest.mark.parametrize(
+    ("parts", "damage"),
+    [
+        ({"audio_edts": _elst([(1200, 0, 1)], claim=40)}, None),  # would run on into the mdat
+        ({"edts": _elst([(1200, 0, 1)], claim=0xFFFFFFFF)}, None),
+        ({"stts": _full(b"stts", struct.pack(">III", 0xFFFFFFFF, 1, 1200))}, None),
+        ({}, _oversized(b"mdhd")),
+        ({"tkhd": _box(b"tkhd", b"\x00" * 12)}, None),  # ends before its duration
+        ({"edts": _elst([(300, 0, 1), (300, 900, 1)])}, None),  # two cuts: a window loses them
+        ({"edts": _elst([(1200, 0, 2)])}, None),  # double speed: a window plays at 1.0
+        ({"audio_edts": _elst([(300, 0, 1), (300, 900, 1)])}, None),
+        ({"audio_edts": b""}, None),  # the sound cannot follow the picture
+        ({"edts": _elst([(60, -1, 1), (1140, 0, 1)])}, None),  # the picture's delay would be lost
+        ({"audio_edts": _elst([(1000, -1, 1), (200, 0, 1)])}, None),  # no sound in the window
+    ],
+)
+def test_trim_refuses_what_it_cannot_rewrite_safely(
+    tmp_path: Path, parts: dict[str, bytes], damage: Callable[[bytes], bytes] | None
+) -> None:
+    """Counts and sizes that do not fit their box, and edit lists a single window cannot stand for,
+    are refused and the file is left byte-for-byte as it was."""
+    src = _trimmable(tmp_path, **parts)  # type: ignore[arg-type]  # parts holds only byte boxes
+    if damage is not None:
+        src.write_bytes(damage(src.read_bytes()))
+    before = src.read_bytes()
+    with pytest.raises(VideoError) as err:
+        video.trim(src, src, 0.5, 1.5)
+    assert err.value.key == "video_trim_layout"
+    assert src.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [src]
+
+
+@pytest.mark.parametrize(
+    ("edit", "key"),
+    [
+        (video.media_window, "video_unreadable"),
+        (lambda path: video.rotate(path, path, 1), "video_rotate_layout"),
+        (lambda path: video.set_still_image_time(path, path, 0.8), "video_still_layout"),
+    ],
+)
+def test_a_malformed_file_is_a_video_error(
+    tmp_path: Path, edit: Callable[[Path], object], key: str
+) -> None:
+    """The other functions refuse a wrong count with a VideoError of their own too."""
+    assert (
+        video.rotate(_trimmable(tmp_path), tmp_path / "ok.mov", 1) == 90
+    )  # sound but for the count
+    src = _trimmable(tmp_path, audio_edts=_elst([(1200, 0, 1)], claim=40))
+    before = src.read_bytes()
+    with pytest.raises(VideoError) as err:
+        edit(src)
+    assert err.value.key == key
+    assert src.read_bytes() == before
+
+
+def test_a_copy_that_differs_outside_moov_is_never_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disk that writes one media byte wrong: the copy still parses and has the new rotation, but
+    it does not replace the original."""
+    src = _trimmable(tmp_path)
+    before = src.read_bytes()
+    monkeypatch.setattr(os, "fsync", lambda fd: os.pwrite(fd, b"X", len(before) - 1))
+    with pytest.raises(VideoError) as err:
+        video.rotate(src, src, 1)
+    assert err.value.key == "video_rotate_verify"
+    assert src.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [src]
+
+
+def test_a_large_video_is_never_held_in_memory(tmp_path: Path) -> None:
+    """Reading the window needs the headers and moov only, and a trim streams the media. The limit
+    is far from both the media's size and what Python itself may allocate on the way."""
+    src = _trimmable(tmp_path, mdat=32 * 1024 * 1024)
+    tracemalloc.start()
+    try:
+        assert video.media_window(src) == pytest.approx((2.0, 0.0, 2.0))
+        assert tracemalloc.get_traced_memory()[1] < 8 * 1024 * 1024
+        video.trim(src, src, 0.5, 1.5)
+        assert tracemalloc.get_traced_memory()[1] < 8 * 1024 * 1024
+    finally:
+        tracemalloc.stop()
 
 
 def _live_photo_trimmable(tmp_path: Path, *, dwell: int = 340) -> Path:
@@ -423,7 +580,7 @@ def _live_photo_trimmable(tmp_path: Path, *, dwell: int = 340) -> Path:
         + _box(b"edts", _full(b"elst", body))
         + _box(b"mdia", _mdhd(600) + _hdlr(b"meta") + _box(b"minf", stbl)),
     )
-    moov = _box(b"moov", _mvhd() + _video_trak_elst() + meta)
+    moov = _box(b"moov", _mvhd() + _video_trak(_elst([(1200, 0, 1)])) + meta)
     return _write(tmp_path / "lptrim.mov", ftyp + _box(b"mdat", item) + moov)
 
 
@@ -450,3 +607,14 @@ def test_trim_leaves_the_live_photo_hero_untouched(tmp_path: Path) -> None:
     assert still_image_time(src) == pytest.approx(340 / 600)  # unchanged by the window
     video.trim(src, src, 0.0, 0.5)  # a window that excludes the hero frame: still untouched
     assert still_image_time(src) == pytest.approx(340 / 600)
+
+
+@pytest.mark.parametrize("seconds", [0.2, 1.1, 1.9])
+def test_the_hero_can_be_set_anywhere_in_a_trimmed_clip(tmp_path: Path, seconds: float) -> None:
+    """The hero is a media time, so after a trim it may still land on any frame of the full media,
+    inside or outside the window, and it reads back as set."""
+    src = _live_photo_trimmable(tmp_path)  # a 2.0 s clip
+    video.trim(src, src, 1.0, 1.5)
+    assert video.set_still_image_time(src, src, seconds) == pytest.approx(seconds)
+    assert still_image_time(src) == pytest.approx(seconds)
+    assert video.media_window(src) == pytest.approx((2.0, 1.0, 1.5))

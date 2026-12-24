@@ -4,16 +4,19 @@ current picture) and for the media browser (a rotation's pictures).
 The views are the kit's `http` feature (`_kit/http.py`): each subclasses `View`, each method goes
 through `@handler`, and files, caching and uploads use `file_response`, `cached` and `receive_file`.
 Path safety and the grant checks stay here: a resource's canonical path needs an async call, so the
-checks run in the handler (`_allowed`) rather than through `@handler(access=...)`.
+checks run in the handler (`_allowed`) rather than through `@handler(access=...)`. `_answered` gives
+every view's errors their status.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+import errno
 from functools import partial
-import hashlib
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from aiohttp import hdrs, web
 from homeassistant.components.http import KEY_HASS, KEY_HASS_USER
@@ -49,8 +52,8 @@ from .const import (
     VIDEO_POSTER_SIZE,
     VIDEO_URL,
 )
-from .grants import CHANGE, SEE, folder_resource, grants_of, item_resource, who_of_user
-from .runtime import Shoebox, loaded_entry, loaded_shoebox, rotations_of
+from .grants import CHANGE, SEE, who_of_user
+from .runtime import Shoebox, loaded_entry, loaded_shoebox, rotations_of, seconds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +82,49 @@ def parse_size(size: str, fit: str) -> tuple[int, int, imaging.Fit]:
     raise ValueError(fit)
 
 
+# What an error says about the request, or about this server; any other error is a path the request
+# names and that is not there or may not be used, which a view answers as not found.
+_STATUS: Final = {
+    "not_loaded": 503,
+    "video_transcode_failed": 500,
+    "video_invalid_tier": 400,
+    "video_invalid_motion": 400,
+}
+_NO_SUCH_FILE: Final = (errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG, errno.ELOOP)
+
+
+@contextmanager
+def _answered(refused: int = 404) -> Iterator[None]:
+    """Home Assistant errors in a view as answers with a status and the same message: `refused` for
+    a path the request may not name, 5xx for what is no fault of the request (Shoebox not loaded, a
+    disk error, ffmpeg failing). NotAllowed and NotFound have theirs from @handler (403, 404)."""
+    try:
+        yield
+    except NotAllowed, NotFound:
+        raise
+    except HomeAssistantError as err:
+        status = _STATUS.get(err.translation_key or "", refused)
+        cause = err.__cause__
+        if isinstance(cause, OSError) and cause.errno not in _NO_SUCH_FILE:
+            status = 500
+        raise HttpError(status, str(err)) from err
+
+
+def _seconds(value: str | None) -> float | None:
+    return None if value is None else seconds(value)
+
+
+def _device_headers(request: web.Request, etag: str, last_modified: str | None) -> dict[str, str]:
+    """The kit's cached() for a device: it asks each time, and both answers, also the 304, say when
+    the rotation moved on."""
+    extra = {hdrs.LAST_MODIFIED: last_modified} if last_modified else {}
+    try:
+        return cached(request, etag) | extra
+    except web.HTTPNotModified as same:
+        same.headers.update(extra)
+        raise
+
+
 def _last_modified(updated: str | None) -> str | None:
     """A rotation's last-step time as an HTTP Last-Modified value, or None."""
     when = dt_util.parse_datetime(updated or "")
@@ -86,16 +132,11 @@ def _last_modified(updated: str | None) -> str | None:
 
 
 async def _allowed(request: web.Request, path: str, level: str, *, folder: bool = False) -> str:
-    """The canonical path, when the request's user may `level` it (`folder`: what is in that
-    folder, as uploads; otherwise the folder the file is in). Raises NotAllowed, which @handler
-    answers with 403: Home Assistant counts a 401 as a failed login (a notification, and towards
-    an IP ban), and this user did log in."""
-    hass = request.app[KEY_HASS]
-    shoebox = loaded_shoebox(hass)
-    rel = await shoebox.canonical(path, allow_folder=folder)
-    resource = folder_resource(rel) if folder else item_resource(rel)
-    grants_of(hass).require(who_of_user(request[KEY_HASS_USER]), level, resource)
-    return rel
+    """Shoebox.allowed for the request's user. @handler answers its NotAllowed with 403: Home
+    Assistant counts a 401 as a failed login (a notification, and towards an IP ban), and this user
+    did log in."""
+    who = who_of_user(request[KEY_HASS_USER])
+    return await loaded_shoebox(request.app[KEY_HASS]).allowed(who, level, path, folder=folder)
 
 
 class RenderView(View):
@@ -121,7 +162,7 @@ class RenderView(View):
             look = imaging.parse_look(data)
         except ValueError:
             raise HttpError(400, LOOK_HELP) from None
-        try:
+        with _answered():
             path = await _allowed(request, data.get("path", ""), SEE)
             variant = await loaded_shoebox(hass).picture(
                 path,
@@ -132,10 +173,6 @@ class RenderView(View):
                 look=look,
                 store=data.get("cache") != "0",
             )
-        except NotAllowed:
-            raise
-        except HomeAssistantError as err:
-            raise NotFound(str(err)) from err
         headers = cached(request, variant.key, max_age=3600)
         return web.Response(body=variant.data, content_type=look.mime, headers=headers)
 
@@ -204,101 +241,51 @@ class DeviceImageView(View):
             look = imaging.parse_look(data)
         except ValueError:
             raise HttpError(400, LOOK_HELP) from None
-        try:
+        with _answered():
             shoebox = loaded_shoebox(hass)
             state = shoebox.rotations.state(rotation_id)
             if state.file is None:
                 raise NotFound("the rotation shows no picture yet")
             last_modified = _last_modified(state.updated)
-            if media.is_video(state.file):
-                return await self._video(
-                    request, shoebox, state.file, data, width, height, last_modified
-                )
-            return await self._picture(
-                request, shoebox, state.file, width, height, fit, look, last_modified
-            )
-        except NotFound:
-            raise
-        except HomeAssistantError as err:
-            raise NotFound(str(err)) from err
-
-    async def _picture(
-        self,
-        request: web.Request,
-        shoebox: Shoebox,
-        file: str,
-        width: int,
-        height: int,
-        fit: imaging.Fit,
-        look: imaging.Look,
-        last_modified: str | None,
-    ) -> web.StreamResponse:
-        # a device that has the picture already gets 304 before anything is prepared
-        etag = f'"{await shoebox.picture_key(file, width, height, fit, look)}"'
-        headers = {hdrs.ETAG: etag, hdrs.CACHE_CONTROL: "no-cache"}
-        if last_modified:
-            headers[hdrs.LAST_MODIFIED] = last_modified
-        if etag in request.headers.get(hdrs.IF_NONE_MATCH, ""):
-            return web.Response(status=304, headers=headers)
-        variant = await shoebox.picture(file, width, height, fit, look=look)
-        headers[hdrs.ETAG] = f'"{variant.key}"'
-        return web.Response(body=variant.data, content_type=look.mime, headers=headers)
-
-    async def _video(
-        self,
-        request: web.Request,
-        shoebox: Shoebox,
-        file: str,
-        data: dict[str, Any],
-        width: int,
-        height: int,
-        last_modified: str | None,
-    ) -> web.StreamResponse:
-        """A video rotation item: its poster still by default, or a baseline-JPEG motion frame with
-        ``motion=<i>``. Display options (colors, format) do not apply: a video serves baseline JPEG,
-        which small displays decode."""
-        if "motion" in data:
-            return await self._motion(request, shoebox, file, data, width, height, last_modified)
-        variant = await shoebox.video_poster(file, width, height)
-        etag = f'"{variant.key}"'
-        headers = {hdrs.ETAG: etag, hdrs.CACHE_CONTROL: "no-cache"}
-        if last_modified:
-            headers[hdrs.LAST_MODIFIED] = last_modified
-        if etag in request.headers.get(hdrs.IF_NONE_MATCH, ""):
-            return web.Response(status=304, headers=headers)
-        return web.Response(body=variant.data, content_type="image/jpeg", headers=headers)
+            if not media.is_video(state.file):
+                # a device that has the picture already gets 304 before anything is prepared
+                key = await shoebox.picture_key(state.file, width, height, fit, look)
+                _device_headers(request, key, last_modified)
+                variant = await shoebox.picture(state.file, width, height, fit, look=look)
+                body, etag, mime = variant.data, variant.key, look.mime
+            else:  # baseline JPEG, which small displays decode; the look does not apply
+                mime = "image/jpeg"
+                if "motion" in data:
+                    body, etag = await self._motion(shoebox, state.file, data, width, height, fit)
+                else:
+                    variant = await shoebox.video_poster(state.file, width, height, fit=fit)
+                    body, etag = variant.data, variant.key
+        headers = _device_headers(request, etag, last_modified)
+        return web.Response(body=body, content_type=mime, headers=headers)
 
     async def _motion(
         self,
-        request: web.Request,
         shoebox: Shoebox,
         file: str,
         data: dict[str, Any],
         width: int,
         height: int,
-        last_modified: str | None,
-    ) -> web.StreamResponse:
+        fit: imaging.Fit,
+    ) -> tuple[bytes, str]:
+        """A motion frame of a video rotation item, and its ETag."""
         try:
             index = int(data["motion"])
             count = int(data["count"]) if data.get("count") is not None else None
-            fps = float(data["fps"]) if data.get("fps") is not None else None
+            fps = _seconds(data.get("fps"))
             if index < 0 or (count is not None and fps is not None):
                 raise ValueError(data)
-        except ValueError, KeyError:
+        except ValueError:
             raise HttpError(
                 400, "motion is the frame index (>= 0); give at most one of count, fps"
             ) from None
         if count is None and fps is None:  # the item's own advertised sequence length
             count = (await shoebox.rotation_item(file)).motion_frames
-        motion = await shoebox.video_motion(file, width, height, count=count, fps=fps)
-        frame = motion.frame(index if index < motion.count else motion.count - 1)
-        etag = hashlib.sha1(frame, usedforsecurity=False).hexdigest()
-        headers = {hdrs.ETAG: f'"{etag}"', hdrs.CACHE_CONTROL: "no-cache"}
-        if last_modified:
-            headers[hdrs.LAST_MODIFIED] = last_modified
-        if f'"{etag}"' in request.headers.get(hdrs.IF_NONE_MATCH, ""):
-            return web.Response(status=304, headers=headers)
-        return web.Response(body=frame, content_type="image/jpeg", headers=headers)
+        return await shoebox.video_frame(file, index, width, height, fit=fit, count=count, fps=fps)
 
 
 class MediaView(View):
@@ -317,7 +304,7 @@ class MediaView(View):
     ) -> web.StreamResponse:
         hass = request.app[KEY_HASS]
         thumb = data.get("thumb") == "1"
-        try:
+        with _answered():
             shoebox = loaded_shoebox(hass)
             entry = loaded_entry(hass)
             rotation = rotations_of(entry).get(rotation_id) if entry else None
@@ -327,17 +314,14 @@ class MediaView(View):
             if not await shoebox.run(shoebox.library.selects, path, patterns):
                 raise NotFound("not a picture of this rotation")
             if media.is_video(path):  # a video rotation item serves its poster still, as a JPEG
-                variant = await shoebox.video_poster(
-                    path, *(VIDEO_POSTER_SIZE if thumb else MEDIA_SIZE)
-                )
+                if thumb:
+                    variant = await shoebox.video_poster(path, *VIDEO_POSTER_SIZE)
+                else:
+                    variant = await shoebox.video_poster(path, *MEDIA_SIZE, fit="contain")
             elif thumb:
                 variant = await shoebox.picture(path, 320, 320, "cover")
             else:
                 variant = await shoebox.picture(path, *MEDIA_SIZE, "contain")
-        except NotFound:
-            raise
-        except HomeAssistantError as err:
-            raise NotFound(str(err)) from err
         headers = cached(request, variant.key, max_age=3600)
         return web.Response(body=variant.data, content_type="image/jpeg", headers=headers)
 
@@ -349,7 +333,7 @@ class VideoView(View):
 
     The panel reaches it with signed URLs (a ``<video>`` and an ``<img>`` cannot send the
     Authorization header). Query: path, and one of poster=1 (a JPEG still, size=WxH optional) or
-    tier=preview|full (an H.264/MP4 at that tier, served from disk so aiohttp answers Range with
+    tier=preview|full (an H.264/MP4 at that tier, served from a file so aiohttp answers Range with
     206). Without one, the play tier. Grants are checked here exactly as for pictures: a video the
     asker may not see is a 403.
     """
@@ -360,7 +344,7 @@ class VideoView(View):
     @handler(ANY_QUERY)
     async def get(self, request: web.Request, data: dict[str, Any]) -> web.StreamResponse:
         hass = request.app[KEY_HASS]
-        try:
+        with _answered():
             path = await _allowed(request, data.get("path", ""), SEE)
             shoebox = loaded_shoebox(hass)
             if data.get("strip") == "1":
@@ -368,12 +352,6 @@ class VideoView(View):
             if data.get("poster") == "1":
                 return await self._poster(request, shoebox, path, data)
             return await self._play(shoebox, path, data.get("tier", VIDEO_PLAY_TIER))
-        except NotAllowed:
-            raise
-        except NotFound:
-            raise
-        except HomeAssistantError as err:
-            raise NotFound(str(err)) from err
 
     async def _poster(
         self, request: web.Request, shoebox: Shoebox, path: str, data: dict[str, Any]
@@ -382,7 +360,7 @@ class VideoView(View):
             width, height = (
                 parse_size(data["size"], "cover")[:2] if data.get("size") else VIDEO_POSTER_SIZE
             )
-            at = float(data["at"]) if data.get("at") is not None else None
+            at = _seconds(data.get("at"))
         except ValueError:
             raise HttpError(400, f"size is WxH (1..{MAX_SIDE}), at is seconds") from None
         # the editor (full=1) grabs on the media timeline, so a trimmed clip's full range shows
@@ -409,26 +387,19 @@ class VideoView(View):
             raise HttpError(
                 400, f"size is WxH (1..{MAX_SIDE}), count > 0, 0 <= i < count"
             ) from None
-        if data.get("full") == "1":
-            full = (await shoebox.media_window(path))[0]
-            motion = await shoebox.video_motion(
-                path, width, height, count=count, start=0.0, duration=full, ignore_editlist=True
-            )
-        else:
-            motion = await shoebox.video_motion(path, width, height, count=count)
-        frame = motion.frame(index if index < motion.count else motion.count - 1)
-        etag = hashlib.sha1(frame, usedforsecurity=False).hexdigest()
+        frame, etag = await shoebox.video_frame(
+            path, index, width, height, count=count, full=data.get("full") == "1"
+        )
         headers = cached(request, etag, max_age=3600)
         return web.Response(body=frame, content_type="image/jpeg", headers=headers)
 
     async def _play(self, shoebox: Shoebox, path: str, tier: str) -> web.StreamResponse:
-        variant = await shoebox.video_transcode(path, tier)
-        real = shoebox.cache_file(variant.key)
+        file = await shoebox.video_transcode(path, tier)
         name = f"{Path(path).name.rpartition('.')[0] or Path(path).name}.mp4"
-        # the MP4 bytes live in the cache file; aiohttp answers Range requests (206) from it, and
-        # the explicit content type overrides its guess from the cache's .jpg name
+        # aiohttp answers Range requests (206) from the file; the type is not to be guessed from its
+        # name
         return file_response(
-            real, name=name, download=False, headers={hdrs.CONTENT_TYPE: "video/mp4"}
+            file, name=name, download=False, headers={hdrs.CONTENT_TYPE: "video/mp4"}
         )
 
 
@@ -445,14 +416,10 @@ class DownloadView(View):
     @handler(ANY_QUERY)
     async def get(self, request: web.Request, data: dict[str, Any]) -> web.StreamResponse:
         hass = request.app[KEY_HASS]
-        try:
+        with _answered():
             path = await _allowed(request, data.get("path", ""), SEE)
             shoebox = loaded_shoebox(hass)
             real = await shoebox.run(shoebox.library.resolve_file, path)
-        except NotAllowed:
-            raise
-        except HomeAssistantError as err:
-            raise NotFound(str(err)) from err
         return file_response(real)
 
 
@@ -470,11 +437,9 @@ class UploadView(View):
     @handler(ANY_QUERY)
     async def post(self, request: web.Request, data: dict[str, Any]) -> web.StreamResponse:
         hass = request.app[KEY_HASS]
-        try:
+        with _answered(refused=400):
             shoebox = loaded_shoebox(hass)
-            target = data.get("folder", "")
-            if target.strip().strip("/"):  # "" is refused below, as before
-                target = await _allowed(request, target, CHANGE, folder=True)
+            target = await _allowed(request, data.get("folder", ""), CHANGE, folder=True)
             folder = await shoebox.run(shoebox.library.upload_folder, target)
             got = await receive_file(request, "file", folder, max_bytes=MAX_UPLOAD_BYTES)
             try:
@@ -484,9 +449,5 @@ class UploadView(View):
             except BaseException:
                 await hass.async_add_executor_job(partial(got.path.unlink, missing_ok=True))
                 raise
-        except NotAllowed:
-            raise
-        except HomeAssistantError as err:
-            raise HttpError(400, str(err)) from err
         _LOGGER.info("%s uploaded %s", request[KEY_HASS_USER].name, rel)
         return self.json({"path": rel})
