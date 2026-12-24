@@ -229,10 +229,15 @@ More: https://marzab.github.io/ha-integration-kit/backend/http/
 - The XMP crop applies only with `use_crop=True`; the EXIF orientation always.
 - `ImageError(key, **placeholders)` is a translation key: map it to a translated Home Assistant
   error, with each key it surfaces under `exceptions` in `translations/en.json`.
-- Every cache file is `<64 hex>.jpg`, MP4s too: the content type comes from the caller.
+- Every cache file is `<64 hex>.jpg`, MP4s too: the content type comes from the caller. Take the file
+  from `variant.path`, not from the folder and key; it can be `None`, or evicted before it is opened.
 - Keep the cache under `.cache/<domain>/`: backups skip it and removing the integration clears it.
 - A budget below the working set makes a repeating scan all misses; a budget of 0 turns it off.
 - Bump imaging's `VERSION` when `render()` output changes; video's variants in the cache stay.
+- Public for an editor of JPEG metadata: `jpeg_segments`, `is_exif`, `is_xmp`,
+  `STANDALONE_MARKERS`, `crs_prefix`, `valid_orientation` and `picture_unreadable`. A `_kit` name
+  that starts with an underscore can change in any release.
+- `crs_prefix` returns the prefix as the packet has it: a pattern needs `re.escape` around it.
 - HEIC: add `pillow-heif` to the manifest (pinned in the `test` group) and call
   `pillow_heif.register_heif_opener()` once at setup, or a HEIC is `picture_unreadable`.
 
@@ -254,6 +259,11 @@ More: https://marzab.github.io/ha-integration-kit/backend/imaging/
   `transcode`.
 - `motion` takes exactly one of `fps` (a loop) or `count` (a filmstrip). A `Motion` is a frame
   sequence, never a container (GIF, MJPEG).
+- In `count` mode over a window longer than 30 s, frames 2 s or more apart are each a seek of
+  their own; all of them share the 600 s. A seek decodes from the keyframe before it.
+- When an MP4 or MOV says its keyframes are more than two frame distances apart on average, one run
+  decodes the whole window instead. A long clip in another container with few keyframes is slow,
+  and can reach the 600 s.
 - `poster`, `transcode` and `motion` raise only `VideoError`: each `video_*` key in the module
   docstring goes under `exceptions` in `translations/en.json`.
 - Bump `VIDEO_VERSION` when a video output changes; imaging's variants in the cache stay.
@@ -381,8 +391,9 @@ More: https://marzab.github.io/ha-integration-kit/frontend/panel/
   `ev.detail.item`.
 - `ha-dialog` opens with `open`. On `closed` set the bound `open` back to `false`, or the dialog
   does not open again.
-- With an `ha-dialog` open, Home Assistant's toasts stay behind it: show an action's result in the
-  dialog, or close it first.
+- A message such as "Deleted", with or without Undo, is `this.showToast({ text, action, error })` on
+  a `KitPanel`, or `showToast(this, {...})` from `./kit/toast.js`. Not Home Assistant's
+  `hass-notification`: with an `ha-dialog` open its buttons do not respond.
 - The build renames every `wa-*` and kit `ha-*` element to the integration's own name
   (`<pantry-ha-button>` in `pantry`): write the plain tag names, literally.
 - `"wa-" + name` and a name right after `${...}` are not renamed. The build fails when a plain name
