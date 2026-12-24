@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Shoebox are listed here. Versions follow [Semantic Versioning](https://semver.org/); pre-releases use Home Assistant's style (`1.0.0b1`, `1.0.0rc1`).
+All notable changes to Shoebox are listed here. Versions follow Home Assistant: `2026.12.3` is the first release built and tested with Home Assistant 2026.12.3. Versions up to 0.7.0 were numbered on their own.
 
 ## Unreleased
 

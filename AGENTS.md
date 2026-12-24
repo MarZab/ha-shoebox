@@ -76,7 +76,7 @@ backlog task create "Title" -d "…" --ac "…" -l <label> -m <milestone>
 ```
 
 - One task at a time; one commit per task.
-- Done means every acceptance criterion checked and `mise run check` passing.
+- Done means every acceptance criterion checked and `mise run check` passing. A closed task is removed once its work is merged; Git keeps it.
 - Something new turns up: create a task instead of widening the current one.
 - A design choice goes in docs/architecture.md with its reason. A change users can see updates README.md or docs/ in the same task.
 
@@ -87,7 +87,8 @@ backlog task create "Title" -d "…" --ac "…" -l <label> -m <milestone>
 3. **The cache deletes only its own files.**
 4. **Grants decide**: every action, WebSocket command and view on media files checks the asker's grants on the resolved path (`grants.py`): *see* to read, *change* to write, every folder a request touches; listings leave out what the asker may not see. Settings stay admin-only. The device and media source views serve only rotation pictures.
 5. **Modules without Home Assistant stay without it.**
-6. **Version**: `manifest.json` is the single source; release tags `vX.Y.Z` match it. Never edit the version by hand: only `mise run release` changes it, with the tag in the same push.
+6. **Version**: `manifest.json` is the single source and follows Home Assistant: `2026.12.3` is the first release built and tested with Home Assistant 2026.12.3, `2026.12.3.1` the next one before the move to a newer one. It changes only in a release's last commit.
+7. **Releases**: one branch `release-<version>` off `main`, its last commit `Release v<version>`, merged into `main` with a merge commit: never fast-forwarded, squashed or rebased. The human pushes, merges and releases. See [docs/release.md](docs/release.md).
 
 ## Ask the human before
 
