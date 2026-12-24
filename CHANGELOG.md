@@ -2,7 +2,10 @@
 
 All notable changes to Shoebox are listed here. Versions follow Home Assistant: `2026.12.3` is the first release built and tested with Home Assistant 2026.12.3. Versions up to 0.7.0 were numbered on their own.
 
-## Unreleased
+## 2026.12.3
+
+Built and tested with Home Assistant 2026.12.3; still runs on 2026.12.0 and later. The version number
+now follows Home Assistant: this is the release after 0.7.0.
 
 - **Messages can be closed while a dialog is open**, and errors are red. They show at the top
   while the upload list is open.
