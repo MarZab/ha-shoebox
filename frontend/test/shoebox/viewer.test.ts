@@ -10,7 +10,7 @@ import type { ShoeboxCrop } from "../../src/shoebox/crop.js";
 import type { Box, Item, PictureInfo } from "../../src/shoebox/files.js";
 import type { WsMessage } from "../../src/kit/types.js";
 import { type FakeHass, fakeHass, mount, settle } from "../kit/fake-hass.js";
-import { $, later, press, text, toasts } from "./page.js";
+import { $, later, press, title, toasts } from "./page.js";
 
 const ITEMS: Item[] = ["a.jpg", "b.jpg"].map((name) => ({ path: `local/${name}`, name, type: "image", write: true }));
 const info = (path: unknown, crop: Box | null = null): PictureInfo => ({
@@ -106,12 +106,12 @@ describe("shoebox-viewer", () => {
     const { viewer } = await open({
       "shoebox/info": (msg) => (msg.path === "local/a.jpg" ? first.promise : info(msg.path)),
     });
-    press($(viewer, "wa-dialog")!, "ArrowRight");
+    press($(viewer, ".dialog")!, "ArrowRight");
     await settle(viewer);
     first.resolve(info("local/a.jpg"));
     await settle(viewer);
     expect(picture(viewer)).toBe("/view/local/b.jpg");
-    expect(text($(viewer, ".dlg-title"))).toBe("b.jpg");
+    expect(title(viewer.shadowRoot!)).toBe("b.jpg");
   });
 
   it("can still save after a turn when the picture itself does not load", async () => {

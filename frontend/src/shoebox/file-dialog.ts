@@ -32,6 +32,7 @@ export class ShoeboxFile extends ShoeboxDialog {
   declare _video: string;
   declare _problem: string;
   protected width: DialogWidth = "large";
+  protected tall = true;
   item!: Item;
   kind: "text" | "video" = "text";
 
@@ -108,10 +109,10 @@ export class ShoeboxFile extends ShoeboxDialog {
     // change. The dialog shows each edit the clip supports (the hero only on a Live Photo).
     const editVideo =
       this.kind === "video" && this.item.write === true
-        ? iconButton({ path: mdiImageEditOutline, label: t("edit_video"), slot: "header-actions", v: "edit-video",
+        ? iconButton({ path: mdiImageEditOutline, label: t("edit_video"), slot: "headerActionItems", v: "edit-video",
             onClick: () => this.host.openDialog(ShoeboxVideoEditor.create(this.item)) })
         : nothing;
-    return html`${editVideo}${iconButton({ path: mdiDownloadOutline, label: t("download"), slot: "header-actions", v: "download",
+    return html`${editVideo}${iconButton({ path: mdiDownloadOutline, label: t("download"), slot: "headerActionItems", v: "download",
       onClick: () => void this.host.download(this.item) })}`;
   }
 

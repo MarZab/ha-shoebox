@@ -8,6 +8,9 @@ export const $ = <T extends Element = HTMLElement>(el: LitElement, sel: string) 
 export const $$ = (el: LitElement, sel: string) => [...el.shadowRoot!.querySelectorAll<HTMLElement>(sel)];
 export const text = (n: Element | null) => (n?.textContent ?? "").replace(/\s+/g, " ").trim();
 
+/** The title of a dialog, given its shadow root. */
+export const title = (root: ShadowRoot) => root.querySelector<HTMLElement & { headerTitle: string }>(".dialog")!.headerTitle;
+
 /** A key as pressed with the focus on `target`. */
 export function press(target: Element, key: string, shiftKey = false): void {
   target.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, composed: true, cancelable: true }));
