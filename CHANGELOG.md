@@ -2,6 +2,12 @@
 
 All notable changes to Shoebox are listed here. Versions follow Home Assistant: `2026.12.3` is the first release built and tested with Home Assistant 2026.12.3. Versions up to 0.7.0 were numbered on their own.
 
+## 2026.12.4
+
+Built and tested with Home Assistant 2026.12.4.
+
+- Shoebox also leaves the sidebar when it is disabled while its setup keeps failing.
+
 ## 2026.12.3
 
 Built and tested with Home Assistant 2026.12.3; still runs on 2026.12.0 and later. The version number

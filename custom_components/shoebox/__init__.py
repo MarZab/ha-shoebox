@@ -110,10 +110,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ShoeboxConfigEntry) -> 
     await entry.runtime_data.async_close()
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     await entry.runtime_data.rotations.async_close()
-    # A reload keeps the panel (see PANEL); disabling the entry takes it away. Home Assistant sets
-    # disabled_by before it unloads the entry.
-    if entry.disabled_by:
-        async_remove_panel(hass, PANEL)
     return unloaded
 
 
