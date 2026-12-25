@@ -6,6 +6,9 @@ All notable changes to Shoebox are listed here. Versions follow Home Assistant: 
 
 Built and tested with Home Assistant 2026.12.4.
 
+- **Videos play at 720p**: at most 1280 pixels on the long edge (was 1080) and 3 Mbit/s (was no limit). Each
+  is prepared again the first time it is played. An address of your own to `/api/shoebox/video` takes
+  `tier=540p`, `720p` or `1080p`; `preview` and `full` are refused.
 - Shoebox also leaves the sidebar when it is disabled while its setup keeps failing.
 
 ## 2026.12.3

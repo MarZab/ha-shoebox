@@ -30,7 +30,6 @@ import pillow_heif
 from ._kit.imaging import (
     CROP_FIELDS,
     CRS_NS,
-    EXIF_HEADER,
     JPEG_FORMATS,
     JPEG_QUALITY,
     MAX_PIXELS,
@@ -42,13 +41,10 @@ from ._kit.imaging import (
     crs_prefix,
     get_crop,
     get_orientation,
-    is_exif,
     is_xmp,
     jpeg_segments,
     prepare,
-    rotated,
-    shown_point,
-    stored_point,
+    transpose,
     valid_orientation,
 )
 from ._kit.variants import ImageError as PictureError, picture_unreadable
@@ -56,8 +52,50 @@ from .errors import ImageError
 
 pillow_heif.register_heif_opener()
 
+EXIF_HEADER: Final = b"Exif\x00\x00"
 MPF_HEADER: Final = b"MPF\x00"
 MPF_ENTRIES: Final = 0xB002
+# The orientation that undoes each one
+_INVERSE: Final = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 8, 7: 7, 8: 6}
+
+
+# ---------------------------------------------------------------- orientations (for turning)
+
+
+def shown_point(orientation: int, x: float, y: float) -> tuple[float, float]:
+    """Where a point of the stored image (fractions) appears in the shown, oriented image."""
+    return {
+        1: (x, y),
+        2: (1 - x, y),
+        3: (1 - x, 1 - y),
+        4: (x, 1 - y),
+        5: (y, x),
+        6: (1 - y, x),
+        7: (1 - y, 1 - x),
+        8: (y, 1 - x),
+    }[orientation]
+
+
+def stored_point(orientation: int, x: float, y: float) -> tuple[float, float]:
+    return shown_point(_INVERSE[orientation], x, y)
+
+
+def rotated(orientation: int, degrees: int) -> int:
+    """The orientation that shows the picture turned ``degrees`` clockwise past ``orientation``."""
+    if degrees % 90:
+        raise ImageError("rotate_by_90")
+    probe = Image.new("L", (2, 3))
+    probe.putdata([0, 1, 2, 3, 4, 5])
+    want = transpose(probe, orientation).rotate(-(degrees % 360), expand=True)
+    for candidate in range(1, 9):
+        im = transpose(probe, candidate)
+        if im.size == want.size and im.tobytes() == want.tobytes():
+            return candidate
+    raise AssertionError("every turn of a valid orientation is an orientation")  # pragma: no cover
+
+
+def is_exif(seg: tuple[int, bytes]) -> bool:
+    return seg[0] == 0xE1 and seg[1].startswith(EXIF_HEADER)
 
 
 # ---------------------------------------------------------------- looks for displays

@@ -58,7 +58,7 @@ from .video import media_window, rotate, set_still_image_time, trim
 MB = 1024 * 1024
 
 # _kit.imaging names its picture errors picture_*; the integration's translations use these shorter
-# keys. Its other keys (not_jpeg, damaged_jpeg, rotate_by_90) are already the integration's own.
+# keys. Its other keys (not_jpeg, damaged_jpeg) are already the integration's own.
 _PICTURE_KEYS: Final = {
     "picture_unreadable": "unreadable",
     "picture_too_large": "too_large",
@@ -564,7 +564,7 @@ class Shoebox:
         return await self.edit(who, path, lambda file: trim(file, file, start, end))
 
     async def video_transcode(self, path: str, tier: str) -> Path:
-        """A file with a browser H.264/MP4 of a video at a shared tier preset (``preview``/``full``,
+        """A file with a browser H.264/MP4 of a video at one of the kit's presets (``720p``,
         faststart), to serve with Range: made through the cache, and there while it is played
         whatever the cache keeps (``Playing``)."""
         source = await self.run(self.library.resolve_file, path)

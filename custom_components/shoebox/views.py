@@ -333,9 +333,9 @@ class VideoView(View):
 
     The panel reaches it with signed URLs (a ``<video>`` and an ``<img>`` cannot send the
     Authorization header). Query: path, and one of poster=1 (a JPEG still, size=WxH optional) or
-    tier=preview|full (an H.264/MP4 at that tier, served from a file so aiohttp answers Range with
-    206). Without one, the play tier. Grants are checked here exactly as for pictures: a video the
-    asker may not see is a 403.
+    tier=540p|720p|1080p (an H.264/MP4 at that tier, served from a file so aiohttp answers Range
+    with 206). Without one, the play tier. Grants are checked here exactly as for pictures: a video
+    the asker may not see is a 403.
     """
 
     url = VIDEO_URL
