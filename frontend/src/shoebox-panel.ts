@@ -3,7 +3,7 @@
 // server checks every request) (thumbnails, upload by drop or picker, rename, move, delete, rotate, crop, text
 // preview, video player, download). Lit + TypeScript on the kit's KitPanel (hass, narrow, route,
 // firstHass(), callWS()); its toolbar carries the panel's actions. Home Assistant's elements from
-// the kit (ha-button, ha-dropdown) and Web Awesome's (wa-input, wa-dialog, wa-callout,
+// the kit (ha-button, ha-dropdown) and Web Awesome's (wa-input, wa-callout,
 // wa-spinner), with Home Assistant's theme variables.
 //
 //   /shoebox                       the top level: the media folders (with one, that folder)

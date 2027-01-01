@@ -1,15 +1,17 @@
-// The panel's dialogs on Web Awesome's <wa-dialog>, in Home Assistant's dialog look: the base
-// class (ShoeboxDialog: opens itself when added, removes itself when closed, a primary button that
-// shows its error in the dialog and stays open on failure) and the small ones: a name (new folder,
-// rename), a delete confirmation and Move. The panel opens them (shoebox-panel.ts, openDialog()).
+// The panel's dialogs, in Home Assistant's own from the kit: the base class (ShoeboxDialog: opens
+// itself when added, removes itself when closed, a primary button that shows its error in the dialog
+// and stays open on failure) and the small ones: a name (new folder, rename), a delete confirmation
+// and Move. On a phone they are bottom sheets, and the `tall` ones fill the screen. The panel opens
+// them (shoebox-panel.ts, openDialog()).
 
-import "@home-assistant/webawesome/dist/components/dialog/dialog.js";
 import WaInput from "@home-assistant/webawesome/dist/components/input/input.js";
-import { mdiClose, mdiFolderHomeOutline, mdiFolderOutline } from "@mdi/js";
+import { mdiFolderHomeOutline, mdiFolderOutline } from "@mdi/js";
 import { css, type CSSResultGroup, html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 
-import { alertBox, commonStyles, type Field, type Host, iconButton, messageOf, valueOf } from "./common.js";
-import { setModalOpen } from "../kit/index.js";
+import { alertBox, commonStyles, type Field, type Host, messageOf, valueOf } from "./common.js";
+import "../kit/ha/adaptive-dialog.js";
+import "../kit/ha/dialog.js";
+import "../kit/ha/dialog-footer.js";
 import { type Item, moveAllowed } from "./files.js";
 
 export type DialogWidth = "small" | "medium" | "large";
@@ -17,32 +19,11 @@ export type DialogWidth = "small" | "medium" | "large";
 /** A focused text field: Enter there is the primary button, arrow keys stay in it. */
 export const inField = (ev: Event): boolean => ev.composedPath().some((n) => n instanceof WaInput);
 
-export const dialogStyles = css`
-  wa-dialog {
-    --width: 580px;
-    --spacing: var(--ha-space-6, 24px);
-    --wa-color-overlay-modal: var(--ha-dialog-scrim-color, rgba(0, 0, 0, 0.32));
-  }
-  wa-dialog.small { --width: 320px; }
-  wa-dialog.large { --width: 1024px; }
-  wa-dialog::part(dialog) {
-    background: var(--ha-dialog-surface-background, var(--card-background-color, #fff));
-    color: var(--primary-text-color);
-    border-radius: var(--ha-dialog-border-radius, 24px);
-    max-width: calc(100vw - 32px);
-    max-height: calc(100vh - 32px);
-  }
-  /* Home Assistant's dialog header: close (x) before the title */
-  wa-dialog::part(header) { padding-inline-start: var(--ha-space-3, 12px); padding-block-start: var(--ha-space-3, 12px); }
-  wa-dialog::part(title) { min-width: 0; font-size: var(--ha-font-size-xl, 20px); font-weight: var(--ha-font-weight-medium, 500); }
-  wa-dialog::part(header-actions) { align-items: center; }
-  wa-dialog::part(close-button) { display: none; }
-  .dlg-title { display: flex; align-items: center; min-width: 0; }
-  .dlg-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  wa-dialog::part(body) { padding-top: var(--ha-space-4, 16px); }
+const dialogStyles = css`
   .dlg-text { margin: 0; color: var(--primary-text-color); }
-  .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ha-space-2, 8px); }
 `;
+
+type DialogElement = HTMLElement & { open: boolean };
 
 export abstract class ShoeboxDialog extends LitElement {
   static properties = {
@@ -61,6 +42,13 @@ export abstract class ShoeboxDialog extends LitElement {
   /** Called once the dialog closed and left the page. */
   onClose?: () => void;
   protected width: DialogWidth = "medium";
+  /** On a phone it fills the screen instead of being a sheet: a long form, a picture, and whatever
+   * is dragged in, as swiping down closes a sheet. */
+  protected tall = false;
+  /** Only its own buttons close it, not a tap outside, a swipe or Escape: there is unsaved work in it. */
+  protected get guarded(): boolean {
+    return false;
+  }
   /** The primary button's text; none: no footer of the base's. */
   protected primaryText = "";
   protected danger = false;
@@ -72,8 +60,8 @@ export abstract class ShoeboxDialog extends LitElement {
     this._busy = false;
   }
 
-  get dialog(): (HTMLElement & { open: boolean }) | null {
-    return this.renderRoot.querySelector("wa-dialog");
+  get dialog(): DialogElement | null {
+    return this.renderRoot.querySelector<DialogElement>(".dialog");
   }
 
   /** The primary button's work: false keeps the dialog open, an error is shown in it. */
@@ -87,12 +75,12 @@ export abstract class ShoeboxDialog extends LitElement {
 
   protected renderFooter(): unknown {
     if (!this.primaryText) return nothing;
-    return html`<div slot="footer" class="buttons">
-      <ha-button appearance="plain" data-dlg="cancel" @click=${this.close}>${this.host.t("cancel")}</ha-button>
-      <ha-button data-dlg="ok" variant=${this.danger ? "danger" : "brand"} ?loading=${this._busy} @click=${this.submit}
+    return html`<ha-dialog-footer slot="footer">
+      <ha-button slot="secondaryAction" appearance="plain" data-dlg="cancel" @click=${this.close}>${this.host.t("cancel")}</ha-button>
+      <ha-button slot="primaryAction" data-dlg="ok" variant=${this.danger ? "danger" : "brand"} ?loading=${this._busy} @click=${this.submit}
         >${this.primaryText}</ha-button
       >
-    </div>`;
+    </ha-dialog-footer>`;
   }
 
   protected firstUpdated(changed: PropertyValues): void {
@@ -100,10 +88,7 @@ export abstract class ShoeboxDialog extends LitElement {
     // opened after the first frame, so it shows with Home Assistant's animation
     requestAnimationFrame(() => {
       const d = this.dialog;
-      if (d) {
-        setModalOpen(d, true);
-        d.open = true;
-      }
+      if (d) d.open = true;
     });
   }
 
@@ -126,19 +111,23 @@ export abstract class ShoeboxDialog extends LitElement {
     }
   };
 
-  disconnectedCallback(): void {
-    super.disconnectedCallback();
-    if (this.dialog) setModalOpen(this.dialog, false);
-  }
-
   private _gone(): void {
     if (!this.isConnected) return;
     this.remove();
     this.onClose?.();
   }
 
-  private _afterHide = (ev: Event): void => {
-    // menus and tooltips inside send their own wa-after-hide
+  /** It is there: a field with `autofocus` gets the focus (Home Assistant's sheet does not find it). */
+  protected shown(): void {
+    if (!this.renderRoot.querySelector(":focus-within")) this.renderRoot.querySelector<HTMLElement>("[autofocus]")?.focus();
+  }
+
+  private _afterShow = (ev: Event): void => {
+    if (ev.target === this.dialog) this.shown();
+  };
+
+  private _closed = (ev: Event): void => {
+    // what is inside may send its own
     if (ev.target === this.dialog) this._gone();
   };
 
@@ -150,14 +139,20 @@ export abstract class ShoeboxDialog extends LitElement {
   };
 
   render(): TemplateResult {
-    return html`<wa-dialog class=${this.width} label=${this.heading} @wa-after-hide=${this._afterHide} @keydown=${this._enter}>
-      <div slot="label" class="dlg-title">
-        ${iconButton({ path: mdiClose, label: this.host.t("close"), class: "dlg-close", onClick: this.close })}<span>${this.heading}</span>
-      </div>
-      ${this.renderHeaderActions()}
+    const content = html`${this.renderHeaderActions()}
       ${this._error ? html`<div class="dlg-error">${alertBox("danger", this._error)}</div>` : nothing}
-      ${this.renderBody()} ${this.renderFooter()}
-    </wa-dialog>`;
+      ${this.renderBody()} ${this.renderFooter()}`;
+    return this.tall
+      ? html`<ha-dialog class="dialog" .width=${this.width} .headerTitle=${this.heading}
+          .preventScrimClose=${this.guarded} @after-show=${this._afterShow}
+          @closed=${this._closed} @keydown=${this._enter}
+          >${content}</ha-dialog
+        >`
+      : html`<ha-adaptive-dialog class="dialog" .width=${this.width} .headerTitle=${this.heading}
+          .preventScrimClose=${this.guarded} @after-show=${this._afterShow}
+          @closed=${this._closed} @keydown=${this._enter}
+          >${content}</ha-adaptive-dialog
+        >`;
   }
 }
 
@@ -187,19 +182,15 @@ export class ShoeboxPrompt extends ShoeboxDialog {
     return true;
   }
 
-  private _shown = (ev: Event): void => {
-    if (ev.target !== this.dialog || !this.selectStem || !this.value.includes(".")) return;
+  protected shown(): void {
+    super.shown();
+    if (!this.selectStem || !this.value.includes(".")) return;
     const input = this.renderRoot.querySelector<Field & { setSelectionRange(a: number, b: number): void }>("#value");
     input?.setSelectionRange(0, this.value.lastIndexOf("."));
-  };
+  }
 
   protected renderBody(): unknown {
     return html`<wa-input id="value" autofocus label=${this.label} .value=${this.value}></wa-input>`;
-  }
-
-  protected firstUpdated(changed: PropertyValues): void {
-    super.firstUpdated(changed);
-    this.dialog?.addEventListener("wa-after-show", this._shown);
   }
 }
 

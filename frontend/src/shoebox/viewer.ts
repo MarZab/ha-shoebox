@@ -46,6 +46,8 @@ export class ShoeboxViewer extends ShoeboxDialog {
     ShoeboxDialog.styles,
     css`
       .viewer { display: flex; align-items: center; justify-content: center; min-height: 40vh; position: relative; }
+      /* the dialog fills the screen: the picture in the middle */
+      @media (max-width: 450px) { .viewer { min-height: 65vh; } }
       .viewer img { max-width: 100%; max-height: 70vh; display: block; border-radius: var(--ha-border-radius-sm, 4px); }
       .viewer .broken { font-size: 96px; color: var(--secondary-text-color); }
       .viewer .nav { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(var(--rgb-card-background-color, 255, 255, 255), 0.6); border-radius: 50%; }
@@ -53,7 +55,6 @@ export class ShoeboxViewer extends ShoeboxDialog {
       .meta { color: var(--secondary-text-color); font-size: var(--ha-font-size-s, 12px); margin-top: var(--ha-space-2, 8px); text-align: center; overflow-wrap: anywhere; }
       .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: var(--ha-space-3, 12px) 0; align-items: center; }
       .chips .lbl { color: var(--secondary-text-color); font-size: var(--ha-font-size-s, 12px); margin-inline-end: 4px; }
-      wa-dialog::part(footer) { border-top: 1px solid var(--divider-color); padding-top: var(--ha-space-4, 16px); }
     `,
   ];
 
@@ -65,6 +66,10 @@ export class ShoeboxViewer extends ShoeboxDialog {
   declare _saving: boolean;
   declare _broken: boolean;
   protected width: DialogWidth = "large";
+  protected tall = true;
+  protected get guarded(): boolean {
+    return this._cropMode;
+  }
   private _seq = 0;
   private _turning = false; // a turn or a save is running
 
@@ -204,25 +209,25 @@ export class ShoeboxViewer extends ShoeboxDialog {
     if (this._cropMode) {
       // editing a picture: its turn, reset, cancel and save are header icons, like the video editor
       const busy = this._turning || this._saving;
-      return html`${iconButton({ path: mdiRotateLeft, label: t("rotate_left"), slot: "header-actions", v: "turn-left",
+      return html`${iconButton({ path: mdiRotateLeft, label: t("rotate_left"), slot: "headerActionItems", v: "turn-left",
           disabled: busy, onClick: () => void this._turn(-90) })}
-        ${iconButton({ path: mdiRotateRight, label: t("rotate_right"), slot: "header-actions", v: "turn-right",
+        ${iconButton({ path: mdiRotateRight, label: t("rotate_right"), slot: "headerActionItems", v: "turn-right",
           disabled: busy, onClick: () => void this._turn(90) })}
-        ${iconButton({ path: mdiRestore, label: t("reset"), slot: "header-actions", v: "reset",
+        ${iconButton({ path: mdiRestore, label: t("reset"), slot: "headerActionItems", v: "reset",
           disabled: busy, onClick: () => { if (this._crop) this._crop.box = null; } })}
-        ${iconButton({ path: mdiClose, label: t("cancel"), slot: "header-actions", v: "cancel-crop",
+        ${iconButton({ path: mdiClose, label: t("cancel"), slot: "headerActionItems", v: "cancel-crop",
           disabled: busy, onClick: () => { this._cropMode = false; } })}
-        ${iconButton({ path: mdiContentSave, label: t("save"), slot: "header-actions", v: "save-crop",
+        ${iconButton({ path: mdiContentSave, label: t("save"), slot: "headerActionItems", v: "save-crop",
           disabled: busy, onClick: () => void this._save() })}`;
     }
     const write = this._current.write === true; // the server checks it too
-    return html`${iconButton({ path: mdiMonitorEye, label: t("display_try"), slot: "header-actions", v: "display",
+    return html`${iconButton({ path: mdiMonitorEye, label: t("display_try"), slot: "headerActionItems", v: "display",
         onClick: () => this.host.openDisplay({ ...this._current, type: "image" }) })}
       ${write
-        ? iconButton({ path: mdiImageEditOutline, label: t("edit"), slot: "header-actions", v: "edit",
+        ? iconButton({ path: mdiImageEditOutline, label: t("edit"), slot: "headerActionItems", v: "edit",
             disabled: !this._info?.editable || this._cropMode, onClick: () => this._edit() })
         : nothing}
-      <ha-dropdown slot="header-actions" placement="bottom-end" @wa-select=${this._more}>
+      <ha-dropdown slot="headerActionItems" placement="bottom-end" @wa-select=${this._more}>
         ${iconButton({ path: mdiDotsVertical, label: t("menu"), slot: "trigger" })}
         ${menuItem("download", mdiDownloadOutline, t("download"))}
         ${write

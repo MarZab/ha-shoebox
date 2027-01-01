@@ -38,8 +38,8 @@ VIDEO_FILMSTRIP_COUNT: Final = 24
 VIDEO_FILMSTRIP_SIZE: Final = (128, 72)
 # The larger live frame shown under the scrubber as the user drags (poster at the chosen time)
 VIDEO_STILL_PREVIEW_SIZE: Final = (640, 360)
-# The transcode tier the panel plays: a bounded H.264/MP4 (long edge <= 1080p), never the raw file
-VIDEO_PLAY_TIER: Final = "full"
+# The transcode tier the panel plays: a bounded H.264/MP4 (long edge <= 1280), never the raw file
+VIDEO_PLAY_TIER: Final = "720p"
 MAX_SIDE: Final = 4096
 # Uploads larger than this are refused; phone photos and short videos fit well within it
 MAX_UPLOAD_BYTES: Final = 200 * 1024 * 1024

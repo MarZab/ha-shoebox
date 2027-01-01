@@ -81,6 +81,10 @@ export class ShoeboxVideoEditor extends ShoeboxDialog {
   declare _saving: boolean;
   declare _rotating: boolean;
   protected width: DialogWidth = "large";
+  protected tall = true;
+  protected get guarded(): boolean {
+    return this._trimChanged || this._heroChanged || this._working;
+  }
   protected primaryText = ""; // no footer: the actions are header icons, the dialog's ✕ closes
   item!: Item;
   private _seq = 0;
@@ -290,11 +294,11 @@ export class ShoeboxVideoEditor extends ShoeboxDialog {
     const t = this.host.t;
     if (!this._stills) return nothing;
     return html`
-      ${iconButton({ path: mdiRotateLeft, label: t("rotate_left"), slot: "header-actions", v: "rotate-left",
+      ${iconButton({ path: mdiRotateLeft, label: t("rotate_left"), slot: "headerActionItems", v: "rotate-left",
         disabled: this._working, onClick: () => void this._rotate(-1) })}
-      ${iconButton({ path: mdiRotateRight, label: t("rotate_right"), slot: "header-actions", v: "rotate-right",
+      ${iconButton({ path: mdiRotateRight, label: t("rotate_right"), slot: "headerActionItems", v: "rotate-right",
         disabled: this._working, onClick: () => void this._rotate(1) })}
-      ${iconButton({ path: mdiContentSave, label: t("save"), slot: "header-actions", v: "save",
+      ${iconButton({ path: mdiContentSave, label: t("save"), slot: "headerActionItems", v: "save",
         disabled: this._working || (!this._trimChanged && !this._heroChanged),
         onClick: () => void this._save() })}
     `;

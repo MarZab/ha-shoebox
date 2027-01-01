@@ -9,7 +9,7 @@ import type { ShoeboxPanel } from "../../src/shoebox-panel.js";
 import type { Item } from "../../src/shoebox/files.js";
 import type { WsMessage } from "../../src/kit/types.js";
 import { fakeHass, type FakeHass, mount, settle } from "../kit/fake-hass.js";
-import { $, $$, text } from "./page.js";
+import { $, $$, text, title } from "./page.js";
 
 const TITLES = { local: "media" };
 const FOLDER: Item[] = [
@@ -107,12 +107,22 @@ describe("shoebox-panel", () => {
     expect(text($(el, ".tile .sub"))).toBe("Media");
   });
 
+  it("asks in a sheet on a phone, and gives a file the whole screen", async () => {
+    const el = await panel();
+    pick(el, "beach.jpg", "rename");
+    await settle(el);
+    expect(dialog(el, "shoebox-prompt")!.querySelector("ha-adaptive-dialog.dialog")).not.toBeNull();
+    $(el, '.tile[aria-label="notes.txt"]')!.click();
+    await settle(el);
+    expect(dialog(el, "shoebox-file")!.querySelector("ha-dialog.dialog")).not.toBeNull();
+  });
+
   it("deletes only after the confirmation, then lists the folder again", async () => {
     const el = await panel();
     pick(el, "beach.jpg", "delete");
     await settle(el);
     const confirm = dialog(el, "shoebox-confirm")!;
-    expect(text(confirm.querySelector(".dlg-title"))).toBe("Delete beach.jpg?");
+    expect(title(confirm)).toBe("Delete beach.jpg?");
     expect(text(confirm.querySelector(".dlg-text"))).toBe("The file is deleted from the media folder. This cannot be undone.");
     expect(services).toEqual([]);
 
@@ -169,7 +179,7 @@ describe("shoebox-panel", () => {
     $(el, '[data-v="sharing"]')!.click();
     await settle(el);
     const sharing = dialog(el, "shoebox-sharing")!;
-    expect(text(sharing.querySelector(".dlg-title"))).toBe("Who may view and edit");
+    expect(title(sharing)).toBe("Who may view and edit");
     const editor = sharing.querySelector<LitElement & { levels: Record<string, string>; here: string }>(".grant-editor")!;
     await settle(editor);
     expect([editor.here, editor.levels]).toEqual(["local/Kids", { read: "View", edit: "Edit" }]);

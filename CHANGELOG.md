@@ -2,6 +2,19 @@
 
 All notable changes to Shoebox are listed here. Versions follow Home Assistant: `2026.12.3` is the first release built and tested with Home Assistant 2026.12.3. Versions up to 0.7.0 were numbered on their own.
 
+## 2026.12.4
+
+Built and tested with Home Assistant 2026.12.4.
+
+- **The dialogs are Home Assistant's own.** On a phone, rename, move, delete and who may view and edit are
+  sheets at the bottom, closed by swiping them down. Pictures, videos, texts and the editors fill the
+  screen. All stay above the phone's keyboard.
+- A tap outside closes a dialog, unless something in it is not saved.
+- **Videos play at 720p**: at most 1280 pixels on the long edge (was 1080) and 3 Mbit/s (was no limit). Each
+  is prepared again the first time it is played. An address of your own to `/api/shoebox/video` takes
+  `tier=540p`, `720p` or `1080p`; `preview` and `full` are refused.
+- Shoebox also leaves the sidebar when it is disabled while its setup keeps failing.
+
 ## 2026.12.3
 
 Built and tested with Home Assistant 2026.12.3; still runs on 2026.12.0 and later. The version number

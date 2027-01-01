@@ -57,6 +57,7 @@ export class ShoeboxDisplay extends ShoeboxDialog {
   declare _meta: string;
   declare _problem: string;
   protected width: DialogWidth = "large";
+  protected tall = true;
   item!: Item;
   private _seq = 0;
   private _timer?: ReturnType<typeof setTimeout>;

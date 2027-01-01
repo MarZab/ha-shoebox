@@ -22,6 +22,9 @@ export class ShoeboxSharing extends ShoeboxDialog {
   ];
 
   protected width: DialogWidth = "large";
+  protected get guarded(): boolean {
+    return true;
+  }
   here = "";
 
   /** `here`: the folder shown ("" at the top). */
